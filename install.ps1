@@ -329,11 +329,13 @@ deband-iterations=1
         New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null
 
         $danmakuTooltip = if ($finalLang -eq "zh") { "弹幕开关" } else { "Toggle Danmaku" }
+        $ontopTooltip = if ($finalLang -eq "zh") { "窗口置顶" } else { "Always on top" }
         $uoscLangLine = if ($finalLang -eq "zh") { "languages=zh-hans,slang,en" } else { "languages=en,slang" }
         $danmakuFont = if ($finalLang -eq "zh") { "Microsoft YaHei" } else { "sans-serif" }
 
         $uoscConfText = Get-Content $uoscConfTmp -Raw -Encoding UTF8
         $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', "`$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?$danmakuTooltip,button:danmaku_menu,"
+        $uoscConfText = $uoscConfText -replace ',fullscreen(\r?\n)', ",toggle:push_pin:ontop?$ontopTooltip,fullscreen`$1"
         $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', $uoscLangLine
         Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
 

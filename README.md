@@ -126,6 +126,7 @@ Follow [docs/chrome-setup.md](docs/chrome-setup.md) (takes ~2 minutes):
 | `<` / `>` or Prev / Next buttons | Previous / Next episode in Bilibili playlist |
 | Playlist icon (bottom-right) | Browse & jump to any episode in the Bilibili collection |
 | `f` / `Esc` / Double-click | Toggle fullscreen (exits into centered 65% window) |
+| `Shift+T` or pin icon (bottom-right) | Toggle Always on Top (pin window above other apps) |
 | `h` | Toggle debanding on/off for live A/B comparison |
 
 ---
