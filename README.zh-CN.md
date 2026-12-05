@@ -44,6 +44,7 @@ mpv-pure-anime-bilibili/
   - 4K 缩图使用线性光 `dscale=mitchell`，1080p/2K 屏看 4K HDR 美剧不偏色、不掉亮度。
 - **克制去色带**：`iterations=2 / threshold=32 / range=16 / grain=4`，消除 8-bit 压制色带同时几乎不引入额外噪点，保留美剧胶片颗粒与日漫干净色块（播放时按 `h` 随时开关对比）。
 - **完整 ASS 特效字幕**：`sub-ass-override=no` + `blend-subtitles=yes`，原汁原味呈现字幕组字体、配色、OP/ED 特效与屏幕注释。
+- **本地番剧按需弹幕（默认关闭）**：`-Mode Local` 同样内置 `uosc` 与 `uosc_danmaku`（默认关闭，本地看番想看弹幕时点开关或按 `j` / `Ctrl+d` 按需搜索加载）；如不需要弹幕插件，安装时加上 `-NoDanmaku` 即可保留原生极简界面。
 - **退出全屏自动缩小居中**：全屏退出后自动缩小为屏幕的 `65% × 65%` 居中窗口，不再贴满整屏。
 
 ### 二、B 站套件模块（`bilibili/`）
@@ -79,11 +80,14 @@ mpv-pure-anime-bilibili/
 git clone https://github.com/FURUDERIKAto/mpv-pure-anime-bilibili.git
 cd mpv-pure-anime-bilibili
 
-# 方式 A：完整安装（本地视频保真画质 + B站全套）【默认】
+# 方式 A：完整安装（本地视频保真画质 + 按需弹幕 + B站全套）【默认】
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full
 
-# 方式 B：仅本地视频模式（纯保真画质 + 着色器，不安装 yt-dlp/mpv-handler，不修改注册表）
+# 方式 B：仅本地视频模式（保真画质 + 着色器 + 本地按需弹幕；不安装 yt-dlp/mpv-handler，不改注册表）
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Local
+
+# 方式 B2：仅本地视频极简模式（不装 uosc 与弹幕插件，保留 mpv 原生界面与边框）
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Local -NoDanmaku
 
 # 方式 C：仅 B站套件模式（保留你现有的 mpv 渲染参数，只叠加 B站推送、选集和弹幕）
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
@@ -91,11 +95,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
 
 常用可选参数：
 ```powershell
-# 仅预览硬件识别结果与目标路径，不改动任何文件
+# 仅预览硬件与语言识别结果，不改动任何文件
 .\install.ps1 -DryRun
 
-# 手动指定 mpv 目录、显卡档位 (Auto / High / Balanced / Lite) 或代理
-.\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Proxy "http://127.0.0.1:7890"
+# 手动指定 mpv 目录、显卡档位 (Auto / High / Balanced / Lite)、界面与字幕语言 (Auto / zh / en) 或代理
+.\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Lang zh -Proxy "http://127.0.0.1:7890"
 ```
 
 ### 第二步：Chrome 浏览器配置（`Full` / `Bilibili` 模式）

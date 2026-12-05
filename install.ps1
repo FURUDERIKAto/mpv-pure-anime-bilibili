@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-    mpv-pure-anime-bilibili Windows installer with hardware auto-detection and modular modes.
-    Windows 硬件自适应一键安装脚本（支持完整版 / 仅本地视频 / 仅 B站套件）。
+    mpv-pure-anime-bilibili Windows installer with hardware & language auto-detection.
+    Windows 硬件与语言自适应一键安装脚本（支持完整版 / 仅本地视频 / 仅 B站套件）。
 
 .PARAMETER Mode
-    Full     (default): Local Video Reference Config + Bilibili Suite (本地保真画质 + B站全套)
-    Local             : Local Video Reference Config + Shaders only (仅本地视频保真画质，不装 B站组件、不改注册表)
-    Bilibili          : Bilibili Suite add-on only (仅叠加 B站推送/选集/弹幕套件，保留你原有的 mpv 渲染设置)
+    Full     (default): Local Video Reference Config + On-Demand Danmaku + Bilibili Suite
+    Local             : Local Video Reference Config + Shaders + On-Demand Danmaku (no yt-dlp / mpv-handler / registry)
+    Bilibili          : Bilibili Suite + On-Demand Danmaku add-on (preserves your existing mpv rendering config)
 
 .PARAMETER MpvDir
     Path to mpv directory containing mpv.exe. Auto-detected if omitted.
@@ -14,17 +14,24 @@
 .PARAMETER Tier
     GPU shader tier for Local / Full mode: Auto (default), High, Balanced, Lite.
 
+.PARAMETER Lang
+    UI & subtitle language preference: Auto (default, detects Windows system language), zh, en.
+
+.PARAMETER NoDanmaku
+    Skip installing uosc & uosc_danmaku (keeps native mpv UI and borders; ideal for minimalist / English-only setups).
+
 .PARAMETER Proxy
     Optional HTTP proxy URL, e.g. http://127.0.0.1:7890.
 
 .PARAMETER DryRun
-    Detect hardware and preview planned paths/actions without modifying any files or registry.
+    Detect hardware & language and preview planned actions without modifying any files or registry.
 
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -Mode Local
+    .\install.ps1 -Mode Local -NoDanmaku
     .\install.ps1 -Mode Bilibili
-    .\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High
+    .\install.ps1 -Mode Full -Lang en -Tier High
     .\install.ps1 -DryRun
 #>
 
@@ -35,6 +42,9 @@ param(
     [string]$MpvDir = "",
     [ValidateSet("Auto", "High", "Balanced", "Lite")]
     [string]$Tier = "Auto",
+    [ValidateSet("Auto", "zh", "en")]
+    [string]$Lang = "Auto",
+    [switch]$NoDanmaku,
     [string]$Proxy = "",
     [switch]$DryRun
 )
@@ -64,6 +74,18 @@ function Invoke-Download($Url, $OutFile) {
     if ($LASTEXITCODE -ne 0) {
         throw "Download failed / 下载失败: $Url (exit=$LASTEXITCODE)"
     }
+}
+
+function Resolve-Language([string]$ExplicitLang) {
+    if ($ExplicitLang -ne "Auto") {
+        return $ExplicitLang
+    }
+    $uiCulture = (Get-UICulture).Name
+    $sysCulture = (Get-Culture).Name
+    if ($uiCulture -match "^zh" -or $sysCulture -match "^zh") {
+        return "zh"
+    }
+    return "en"
 }
 
 function Get-HardwareInfo {
@@ -139,19 +161,35 @@ function Resolve-MpvConfigDir([string]$ResolvedMpvDir) {
     return (Join-Path $env:APPDATA "mpv")
 }
 
+function Set-ManagedBlock([string]$FilePath, [string]$StartMarker, [string]$EndMarker, [string]$BlockContent) {
+    $existing = if (Test-Path $FilePath) { Get-Content $FilePath -Raw -Encoding UTF8 } else { "" }
+    $pattern = "(?s)" + [regex]::Escape($StartMarker) + ".*?" + [regex]::Escape($EndMarker)
+    $fullBlock = "$StartMarker`n$BlockContent`n$EndMarker"
+    if ($existing -match $pattern) {
+        $updated = [regex]::Replace($existing, $pattern, $fullBlock)
+    }
+    else {
+        $updated = ($existing.TrimEnd() + "`n`n" + $fullBlock + "`n").TrimStart("`r", "`n")
+    }
+    Set-Content -Path $FilePath -Value $updated -Encoding UTF8
+}
+
 $InstallLocal = ($Mode -eq "Full" -or $Mode -eq "Local")
 $InstallBilibili = ($Mode -eq "Full" -or $Mode -eq "Bilibili")
+$InstallDanmaku = (-not $NoDanmaku)
+$finalLang = Resolve-Language $Lang
 
 # ==============================================================================
-# 1. Hardware detection / 硬件检测
+# 1. Hardware & language detection / 硬件与语言检测
 # ==============================================================================
-Write-Step "Hardware & Mode Detection / 硬件与安装模式检测"
+Write-Step "Hardware, Language & Mode Detection / 硬件、语言与安装模式检测"
 $hw = Get-HardwareInfo
-Write-Host "  Mode / 模式 : $Mode (Local=$InstallLocal, Bilibili=$InstallBilibili)"
-Write-Host "  GPU  / 显卡 : $($hw.Gpus -join ', ')"
+Write-Host "  Mode     / 模式 : $Mode (Local=$InstallLocal, Danmaku=$InstallDanmaku, Bilibili=$InstallBilibili)"
+Write-Host "  Language / 语言 : $finalLang (Auto-detected UI: $((Get-UICulture).Name))"
+Write-Host "  GPU      / 显卡 : $($hw.Gpus -join ', ')"
 if ($hw.Displays.Count -gt 0) {
     foreach ($d in $hw.Displays) {
-        Write-Host "  Display     : $d"
+        Write-Host "  Display         : $d"
     }
 }
 
@@ -223,7 +261,7 @@ try {
             Write-Ok "Shaders installed to: $shadersDir"
         }
 
-        Write-Step "[Local] Writing hardware-adaptive local/mpv.conf"
+        Write-Step "[Local] Writing hardware- & language-adaptive local/mpv.conf"
         $mpvConfText = Get-Content (Join-Path $RepoRoot "local\mpv.conf") -Raw -Encoding UTF8
         if ($finalTier -eq "High") {
             $tierBlock = @"
@@ -251,13 +289,73 @@ deband-iterations=1
 "@
         }
         $mpvConfText = [regex]::Replace($mpvConfText, '(?s)# \[TIER_SHADERS_START\].*?# \[TIER_SHADERS_END\]', $tierBlock)
+
+        # Auto-adapt subtitle priority based on detected/selected language
+        if ($finalLang -eq "en") {
+            $mpvConfText = $mpvConfText -replace '(?m)^slang=.*$', 'slang=eng,en,chs,sc,zh-Hans,zh-CN,zh'
+        }
         Set-Content -Path $mpvConfDst -Value $mpvConfText -Encoding UTF8
-        Write-Ok "Local video mpv.conf written -> $mpvConfDst"
+        Write-Ok "Local video mpv.conf written (slang adapted for: $finalLang)"
+    }
+
+    # --- Shared On-Demand Danmaku UI (uosc + uosc_danmaku, OFF by default) ---
+    if ($InstallDanmaku) {
+        Write-Step "[Danmaku] Installing uosc + uosc_danmaku (default OFF, toggle on demand)"
+
+        Write-Host "  -> uosc UI framework ..."
+        $uoscZip = Join-Path $tmpDir "uosc.zip"
+        $uoscConfTmp = Join-Path $tmpDir "uosc.conf"
+        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.zip" $uoscZip
+        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.conf" $uoscConfTmp
+        Expand-Archive -Path $uoscZip -DestinationPath $configDir -Force
+
+        $roamingFonts = Join-Path $env:APPDATA "mpv\fonts"
+        New-Item -ItemType Directory -Force -Path $roamingFonts | Out-Null
+        if (Test-Path (Join-Path $configDir "fonts")) {
+            Copy-Item -Path (Join-Path $configDir "fonts\*") -Destination $roamingFonts -Force
+        }
+
+        Write-Host "  -> uosc_danmaku (main branch with local Dandanplay + native Bilibili support) ..."
+        $udZip = Join-Path $tmpDir "uosc_danmaku.zip"
+        $udExtract = Join-Path $tmpDir "ud_extract"
+        Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/refs/heads/main.zip" $udZip
+        Expand-Archive -Path $udZip -DestinationPath $udExtract -Force
+        $udTarget = Join-Path $configDir "scripts\uosc_danmaku"
+        if (Test-Path $udTarget) { Remove-Item -Recurse -Force $udTarget }
+        New-Item -ItemType Directory -Force -Path (Join-Path $configDir "scripts") | Out-Null
+        Move-Item -Path (Join-Path $udExtract "uosc_danmaku-main") -Destination $udTarget
+
+        $scriptOptsDir = Join-Path $configDir "script-opts"
+        New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null
+
+        $danmakuTooltip = if ($finalLang -eq "zh") { "弹幕开关" } else { "Toggle Danmaku" }
+        $uoscLangLine = if ($finalLang -eq "zh") { "languages=zh-hans,slang,en" } else { "languages=en,slang" }
+        $danmakuFont = if ($finalLang -eq "zh") { "Microsoft YaHei" } else { "sans-serif" }
+
+        $uoscConfText = Get-Content $uoscConfTmp -Raw -Encoding UTF8
+        $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', "`$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?$danmakuTooltip,button:danmaku_menu,"
+        $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', $uoscLangLine
+        Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
+
+        $danmakuConfText = Get-Content (Join-Path $RepoRoot "bilibili\script-opts\uosc_danmaku.conf") -Raw -Encoding UTF8
+        $cookieForward = (Join-Path $mhDir "cookies\www.bilibili.com.txt") -replace '\\', '/'
+        $danmakuConfText = $danmakuConfText -replace '(?m)^cookie_file=.*$', "cookie_file=$cookieForward"
+        $danmakuConfText = $danmakuConfText -replace '(?m)^fontname=.*$', "fontname=$danmakuFont"
+        Set-Content -Path (Join-Path $scriptOptsDir "uosc_danmaku.conf") -Value $danmakuConfText -Encoding UTF8
+
+        $uoscBlock = @"
+# uosc modern UI (required for on-demand danmaku toggle & playlist menu)
+osc=no
+osd-bar=no
+border=no
+"@
+        Set-ManagedBlock -FilePath $mpvConfDst -StartMarker "# [MPV_UOSC_START]" -EndMarker "# [MPV_UOSC_END]" -BlockContent $uoscBlock
+        Write-Ok "Installed uosc + uosc_danmaku (UI=$finalLang, font=$danmakuFont, default OFF)"
     }
 
     # --- Module 2: Bilibili Suite (bilibili/) ---
     if ($InstallBilibili) {
-        Write-Step "[Bilibili] Downloading upstream components (yt-dlp / mpv-handler / uosc / uosc_danmaku)"
+        Write-Step "[Bilibili] Downloading yt-dlp & mpv-handler"
 
         Write-Host "  -> yt-dlp.exe ..."
         Invoke-Download "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" $ytdlpExe
@@ -271,68 +369,17 @@ deband-iterations=1
         New-Item -ItemType Directory -Force -Path (Join-Path $mhDir "cookies") | Out-Null
         Write-Ok "mpv-handler installed: $mhDir"
 
-        Write-Host "  -> uosc UI framework ..."
-        $uoscZip = Join-Path $tmpDir "uosc.zip"
-        $uoscConfTmp = Join-Path $tmpDir "uosc.conf"
-        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.zip" $uoscZip
-        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.conf" $uoscConfTmp
-        Expand-Archive -Path $uoscZip -DestinationPath $configDir -Force
-        Write-Ok "uosc installed"
-
-        $roamingFonts = Join-Path $env:APPDATA "mpv\fonts"
-        New-Item -ItemType Directory -Force -Path $roamingFonts | Out-Null
-        if (Test-Path (Join-Path $configDir "fonts")) {
-            Copy-Item -Path (Join-Path $configDir "fonts\*") -Destination $roamingFonts -Force
-        }
-
-        Write-Host "  -> uosc_danmaku (main branch with native Bilibili danmaku) ..."
-        $udZip = Join-Path $tmpDir "uosc_danmaku.zip"
-        $udExtract = Join-Path $tmpDir "ud_extract"
-        Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/refs/heads/main.zip" $udZip
-        Expand-Archive -Path $udZip -DestinationPath $udExtract -Force
-        $udTarget = Join-Path $configDir "scripts\uosc_danmaku"
-        if (Test-Path $udTarget) { Remove-Item -Recurse -Force $udTarget }
+        Write-Step "[Bilibili] Installing playlist script & configuring mpv-handler"
         New-Item -ItemType Directory -Force -Path (Join-Path $configDir "scripts") | Out-Null
-        Move-Item -Path (Join-Path $udExtract "uosc_danmaku-main") -Destination $udTarget
-        Write-Ok "uosc_danmaku installed"
-
-        Write-Step "[Bilibili] Configuring uosc, danmaku, playlist script & mpv-handler"
-        $scriptOptsDir = Join-Path $configDir "script-opts"
-        New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null
-
-        $uoscConfText = Get-Content $uoscConfTmp -Raw -Encoding UTF8
-        $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', '$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?弹幕开关,button:danmaku_menu,'
-        $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', 'languages=zh-hans,slang,en'
-        Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
-
-        $danmakuConfText = Get-Content (Join-Path $RepoRoot "bilibili\script-opts\uosc_danmaku.conf") -Raw -Encoding UTF8
-        $cookieForward = (Join-Path $mhDir "cookies\www.bilibili.com.txt") -replace '\\', '/'
-        $danmakuConfText = $danmakuConfText -replace '(?m)^cookie_file=.*$', "cookie_file=$cookieForward"
-        Set-Content -Path (Join-Path $scriptOptsDir "uosc_danmaku.conf") -Value $danmakuConfText -Encoding UTF8
-
         Copy-Item -Path (Join-Path $RepoRoot "bilibili\scripts\bilibili_playlist.lua") -Destination (Join-Path $configDir "scripts\bilibili_playlist.lua") -Force
-        Write-Ok "Installed bilibili_playlist.lua & uosc_danmaku.conf (danmaku OFF by default)"
+        Write-Ok "Installed bilibili_playlist.lua"
 
-        # Merge bilibili/bilibili.conf block idempotently into mpv.conf
         $ytdlpForward = $ytdlpExe -replace '\\', '/'
         $biliSnippet = (Get-Content (Join-Path $RepoRoot "bilibili\bilibili.conf") -Raw -Encoding UTF8).TrimEnd()
-        $biliBlock = @"
-# [MPV_PURE_ANIME_BILI_START]
-$biliSnippet
-script-opts-append=ytdl_hook-ytdl_path=$ytdlpForward
-# [MPV_PURE_ANIME_BILI_END]
-"@
-        $existingConf = if (Test-Path $mpvConfDst) { Get-Content $mpvConfDst -Raw -Encoding UTF8 } else { "" }
-        if ($existingConf -match '(?s)# \[MPV_PURE_ANIME_BILI_START\].*?# \[MPV_PURE_ANIME_BILI_END\]') {
-            $updatedConf = [regex]::Replace($existingConf, '(?s)# \[MPV_PURE_ANIME_BILI_START\].*?# \[MPV_PURE_ANIME_BILI_END\]', $biliBlock)
-        }
-        else {
-            $updatedConf = ($existingConf.TrimEnd() + "`n`n" + $biliBlock + "`n").TrimStart("`r", "`n")
-        }
-        Set-Content -Path $mpvConfDst -Value $updatedConf -Encoding UTF8
+        $biliBlock = "$biliSnippet`nscript-opts-append=ytdl_hook-ytdl_path=$ytdlpForward"
+        Set-ManagedBlock -FilePath $mpvConfDst -StartMarker "# [MPV_PURE_ANIME_BILI_START]" -EndMarker "# [MPV_PURE_ANIME_BILI_END]" -BlockContent $biliBlock
         Write-Ok "Merged Bilibili add-on block into mpv.conf"
 
-        # Write mpv-handler/config.toml
         $mpvComForward = $mpvCom -replace '\\', '/'
         $tomlLines = @(
             "mpv = `"$mpvComForward`"",
@@ -346,7 +393,6 @@ script-opts-append=ytdl_hook-ytdl_path=$ytdlpForward
         }
         Set-Content -Path (Join-Path $mhDir "config.toml") -Value ($tomlLines -join "`n") -Encoding UTF8
 
-        # Register mpv-handler:// protocol in HKCU (no UAC needed)
         Write-Step "[Bilibili] Registering mpv-handler:// URL protocol (HKCU, no Admin needed)"
         $mhExe = Join-Path $mhDir "mpv-handler.exe"
         $mhDbg = Join-Path $mhDir "mpv-handler-debug.exe"
@@ -368,7 +414,7 @@ script-opts-append=ytdl_hook-ytdl_path=$ytdlpForward
     }
 
     Write-Host "`n============================================================" -ForegroundColor Green
-    Write-Host " Installation complete (Mode: $Mode) / 安装完成！" -ForegroundColor Green
+    Write-Host " Installation complete (Mode: $Mode | Lang: $finalLang) / 安装完成！" -ForegroundColor Green
     if ($InstallBilibili) {
         Write-Host " Next step (Chrome): see docs\chrome-setup.md or docs\chrome-setup.zh-CN.md"
         Write-Host " Cookie path: $(Join-Path $mhDir 'cookies\www.bilibili.com.txt')"

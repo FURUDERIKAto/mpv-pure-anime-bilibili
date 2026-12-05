@@ -96,7 +96,16 @@ local function fetch_json_async(url, referer, callback)
     end)
 end
 
-local function apply_playlist(original_path, items, cur_idx, collection_label)
+local function is_chinese_ui()
+    local slang = (mp.get_property("slang") or ""):lower()
+    if slang == "" then
+        return true
+    end
+    local first = slang:match("^([^,]+)") or ""
+    return first:find("zh") ~= nil or first:find("ch") ~= nil or first == "sc" or first == "tc"
+end
+
+local function apply_playlist(original_path, items, cur_idx, label_zh, label_en)
     if not items or #items <= 1 then
         return
     end
@@ -133,7 +142,12 @@ local function apply_playlist(original_path, items, cur_idx, collection_label)
         end
     end
 
-    local info_text = string.format("已载入 B站%s：共 %d 集（当前第 %d 集）", collection_label or "选集", #items, cur_idx)
+    local info_text
+    if is_chinese_ui() then
+        info_text = string.format("已载入 B站%s：共 %d 集（当前第 %d 集）", label_zh or "选集", #items, cur_idx)
+    else
+        info_text = string.format("Loaded Bilibili %s: %d episodes (current #%d)", label_en or "playlist", #items, cur_idx)
+    end
     msg.info(info_text)
     mp.osd_message(info_text, 3)
 end
@@ -196,10 +210,10 @@ local function handle_video_url(original_path, bvid, aid, cur_p)
             end
 
             if #items > 1 and cur_idx ~= nil then
-                local label = (data.ugc_season.title and data.ugc_season.title ~= "")
-                    and ("合集「" .. data.ugc_season.title .. "」")
-                    or "合集"
-                apply_playlist(original_path, items, cur_idx, label)
+                local title = data.ugc_season.title
+                local label_zh = (title and title ~= "") and ("合集「" .. title .. "」") or "合集"
+                local label_en = (title and title ~= "") and ('collection "' .. title .. '"') or "collection"
+                apply_playlist(original_path, items, cur_idx, label_zh, label_en)
                 return
             end
         end
@@ -219,7 +233,7 @@ local function handle_video_url(original_path, bvid, aid, cur_p)
                     cur_idx = #items
                 end
             end
-            apply_playlist(original_path, items, cur_idx or 1, "分P选集")
+            apply_playlist(original_path, items, cur_idx or 1, "分P选集", "multi-part playlist")
         end
     end)
 end
@@ -266,8 +280,9 @@ local function handle_bangumi_url(original_path, ep_id, ss_id)
             return
         end
 
-        local label = (res.title and res.title ~= "") and ("番剧「" .. res.title .. "」") or "番剧选集"
-        apply_playlist(original_path, items, cur_idx or 1, label)
+        local label_zh = (res.title and res.title ~= "") and ("番剧「" .. res.title .. "」") or "番剧选集"
+        local label_en = (res.title and res.title ~= "") and ('bangumi "' .. res.title .. '"') or "bangumi"
+        apply_playlist(original_path, items, cur_idx or 1, label_zh, label_en)
     end)
 end
 

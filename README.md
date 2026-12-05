@@ -44,16 +44,21 @@ Designed for users watching downloaded anime (BDrip / WebRip MKV) and TV shows /
   - Linear-light `dscale=mitchell` for 4K → 1080p/2K downscaling (HDR-safe, zero brightness drift).
 - **Conservative Debanding**: `iterations=2 / threshold=32 / range=16 / grain=4` cleans 8-bit compression banding while preserving live-action film grain and clean anime artwork (press `h` anytime to toggle).
 - **Full ASS Subtitle Fidelity**: `sub-ass-override=no` + `blend-subtitles=yes` preserves fansub fonts, colors, animations, and screen signs at native screen resolution.
+- **On-Demand Local Danmaku (OFF by Default)**: `-Mode Local` also installs `uosc` + `uosc_danmaku` (OFF by default; click the toggle button or press `j` / `Ctrl+d` if you ever want danmaku on local anime). Pass `-NoDanmaku` if you prefer pure native mpv UI without any danmaku plugin.
 - **Smart Exit-Fullscreen Window**: Exits fullscreen into a centered `65% × 65%` window instead of filling the whole monitor.
 
 ### Module 2: Bilibili Integration (`bilibili/`)
 Adds full Bilibili streaming ergonomics on top of mpv (can be installed together with `Local`, or layered onto your own existing `mpv.conf`):
 - **One-Click Browser Playback**: Uses `mpv-handler` + `yt-dlp` + `Play with MPV` userscript (no UAC/Admin needed for protocol registration).
-- **Automatic Bilibili Playlists (`bilibili_playlist.lua`)**: Automatically expands all 3 Bilibili episode list types into mpv's playlist without interrupting playback, complete with Chinese titles, Next/Prev switching, and autoplay:
+- **Automatic Bilibili Playlists (`bilibili_playlist.lua`)**: Automatically expands all 3 Bilibili episode list types into mpv's playlist without interrupting playback, complete with titles, Next/Prev switching, and autoplay:
   1. Multi-part videos (`?p=1..N`)
   2. Uploader collections (`ugc_season`, multi-BV episode lists)
   3. Bangumi / series (`/bangumi/play/ep...` & `ss...`)
 - **On-Demand Danmaku (OFF by Default)**: Powered by `uosc` + `uosc_danmaku`. All local and online videos stay clean by default; click the bottom bar toggle button or press `j` whenever you want to load and display danmaku.
+
+> **Note for International / English Users**:
+> - `install.ps1` automatically detects your Windows language (`-Lang Auto`, or override with `-Lang en` / `-Lang zh`): on non-Chinese Windows it sets **English subtitles first (`slang=eng,en,...`)**, **English `uosc` player UI**, **English playlist OSD notices**, and a universal `sans-serif` danmaku font.
+> - **About Danmaku language**: Bullet comments loaded by `uosc_danmaku` come from Bilibili, Dandanplay, and Bahamut (primarily **Chinese**, plus some Japanese Niconico comments on anime — there is no global English danmaku database, and `uosc_danmaku`'s internal menus are in Chinese). Danmaku is **OFF by default**, and if you do not need danmaku at all, simply run `.\install.ps1 -Mode Local -NoDanmaku`.
 
 ---
 
@@ -81,11 +86,14 @@ Install **mpv for Windows** (recommended: [shinchiro 64-bit build](https://sourc
 git clone https://github.com/FURUDERIKAto/mpv-pure-anime-bilibili.git
 cd mpv-pure-anime-bilibili
 
-# Option A: Full install (Module 1 Local Video + Module 2 Bilibili Suite) [Default]
+# Option A: Full install (Module 1 Local Video + On-Demand Danmaku + Module 2 Bilibili Suite) [Default]
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full
 
-# Option B: Local Video Only (pure reference playback; no yt-dlp, no mpv-handler, no registry edits)
+# Option B: Local Video Only (reference quality + shaders + on-demand danmaku; no yt-dlp / mpv-handler / registry)
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Local
+
+# Option B2: Local Video Only without danmaku / uosc (pure native mpv UI, great for English-only setups)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Local -NoDanmaku
 
 # Option C: Bilibili Suite Only (adds Bilibili push/playlists/danmaku while keeping your existing rendering config)
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
@@ -93,11 +101,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
 
 Useful optional flags:
 ```powershell
-# Preview hardware detection & target paths without changing anything
+# Preview hardware & language detection without changing anything
 .\install.ps1 -DryRun
 
-# Override mpv path, GPU tier (Auto / High / Balanced / Lite), or HTTP proxy
-.\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Proxy "http://127.0.0.1:7890"
+# Override mpv path, GPU tier (Auto / High / Balanced / Lite), language (Auto / en / zh), or HTTP proxy
+.\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Lang en -Proxy "http://127.0.0.1:7890"
 ```
 
 ### Step 2: Chrome Setup (For `Full` / `Bilibili` Mode)
