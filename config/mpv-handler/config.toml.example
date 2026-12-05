@@ -1,0 +1,6 @@
+# mpv-handler 配置模板（运行 install.ps1 时会自动填充实际路径）
+mpv = "C:/mpv/mpv.com"
+ytdl = "C:/mpv/yt-dlp.exe"
+
+# 如需代理，取消注释并填入本地代理地址：
+# proxy = "http://127.0.0.1:7890"

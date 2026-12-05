@@ -1,0 +1,23 @@
+# 隐私文件（绝对禁止提交到公开仓库！）
+*.txt
+!LICENSE.txt
+cookies/
+*cookies*.txt
+danmaku-history.json
+danmaku-search-history.json
+
+# 二进制与安装包
+*.exe
+*.com
+*.dll
+*.zip
+*.7z
+*.rar
+
+# 本地缓存与备份
+cache/
+*.bak
+*.bak.*
+*.log
+.DS_Store
+Thumbs.db
