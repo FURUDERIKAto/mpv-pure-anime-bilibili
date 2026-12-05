@@ -1,4 +1,4 @@
-# mpv-bilibili-kit
+# mpv-pure-anime-bilibili
 
 [English](README.md) | **简体中文**
 
@@ -18,7 +18,7 @@
 ## 项目结构（两大模块）
 
 ```text
-mpv-bilibili-kit/
+mpv-pure-anime-bilibili/
 ├── local/                       # 【第一大类】本地视频保真画质（可完全独立使用）
 │   └── mpv.conf                 # 保真渲染、ASS 字幕原样排版、刷新率同步、退出全屏缩小
 ├── bilibili/                    # 【第二大类】B站网页推送、选集与按需弹幕套件
@@ -76,8 +76,8 @@ mpv-bilibili-kit/
 ### 第一步：克隆仓库并按需选择安装模式
 
 ```powershell
-git clone https://github.com/FURUDERIKAto/mpv-bilibili-kit.git
-cd mpv-bilibili-kit
+git clone https://github.com/FURUDERIKAto/mpv-pure-anime-bilibili.git
+cd mpv-pure-anime-bilibili
 
 # 方式 A：完整安装（本地视频保真画质 + B站全套）【默认】
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full

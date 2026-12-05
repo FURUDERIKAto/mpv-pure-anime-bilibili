@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    mpv-bilibili-kit Windows installer with hardware auto-detection and modular modes.
+    mpv-pure-anime-bilibili Windows installer with hardware auto-detection and modular modes.
     Windows 硬件自适应一键安装脚本（支持完整版 / 仅本地视频 / 仅 B站套件）。
 
 .PARAMETER Mode
@@ -195,7 +195,7 @@ if ($DryRun) {
 # ==============================================================================
 # 3. Execute selected module(s) / 按所选模块执行安装
 # ==============================================================================
-$tmpDir = Join-Path $env:TEMP ("mpv_bilibili_kit_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$tmpDir = Join-Path $env:TEMP ("mpv_pure_anime_bili_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 New-Item -ItemType Directory -Force -Path $configDir | Out-Null
 
@@ -317,14 +317,14 @@ deband-iterations=1
         $ytdlpForward = $ytdlpExe -replace '\\', '/'
         $biliSnippet = (Get-Content (Join-Path $RepoRoot "bilibili\bilibili.conf") -Raw -Encoding UTF8).TrimEnd()
         $biliBlock = @"
-# [MPV_BILIBILI_KIT_START]
+# [MPV_PURE_ANIME_BILI_START]
 $biliSnippet
 script-opts-append=ytdl_hook-ytdl_path=$ytdlpForward
-# [MPV_BILIBILI_KIT_END]
+# [MPV_PURE_ANIME_BILI_END]
 "@
         $existingConf = if (Test-Path $mpvConfDst) { Get-Content $mpvConfDst -Raw -Encoding UTF8 } else { "" }
-        if ($existingConf -match '(?s)# \[MPV_BILIBILI_KIT_START\].*?# \[MPV_BILIBILI_KIT_END\]') {
-            $updatedConf = [regex]::Replace($existingConf, '(?s)# \[MPV_BILIBILI_KIT_START\].*?# \[MPV_BILIBILI_KIT_END\]', $biliBlock)
+        if ($existingConf -match '(?s)# \[MPV_PURE_ANIME_BILI_START\].*?# \[MPV_PURE_ANIME_BILI_END\]') {
+            $updatedConf = [regex]::Replace($existingConf, '(?s)# \[MPV_PURE_ANIME_BILI_START\].*?# \[MPV_PURE_ANIME_BILI_END\]', $biliBlock)
         }
         else {
             $updatedConf = ($existingConf.TrimEnd() + "`n`n" + $biliBlock + "`n").TrimStart("`r", "`n")

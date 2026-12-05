@@ -1,4 +1,4 @@
-# mpv-bilibili-kit
+# mpv-pure-anime-bilibili
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -18,7 +18,7 @@ A modular, hardware-adaptive **Windows mpv** kit built around two clear modules:
 ## Project Structure (Two Modules)
 
 ```text
-mpv-bilibili-kit/
+mpv-pure-anime-bilibili/
 ├── local/                       # Module 1: Local Video Reference Quality (standalone)
 │   └── mpv.conf                 # Source-faithful rendering, ASS subs, adaptive sync & windowing
 ├── bilibili/                    # Module 2: Bilibili Web Integration (add-on)
@@ -78,8 +78,8 @@ Install **mpv for Windows** (recommended: [shinchiro 64-bit build](https://sourc
 ### Step 1: Clone & Run `install.ps1`
 
 ```powershell
-git clone https://github.com/FURUDERIKAto/mpv-bilibili-kit.git
-cd mpv-bilibili-kit
+git clone https://github.com/FURUDERIKAto/mpv-pure-anime-bilibili.git
+cd mpv-pure-anime-bilibili
 
 # Option A: Full install (Module 1 Local Video + Module 2 Bilibili Suite) [Default]
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full
