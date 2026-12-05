@@ -1,33 +1,37 @@
 ﻿<#
 .SYNOPSIS
-    mpv-bilibili-kit Windows 一键安装与硬件自适应配置脚本
+    mpv-bilibili-kit Windows installer with hardware auto-detection and modular modes.
+    Windows 硬件自适应一键安装脚本（支持完整版 / 仅本地视频 / 仅 B站套件）。
 
-.DESCRIPTION
-    自动检测本机显卡、显示器分辨率与刷新率，下载最新上游组件（yt-dlp、mpv-handler、uosc、
-    uosc_danmaku、保真 GLSL 着色器），部署保真画质配置与 B站选集脚本，并免管理员权限注册
-    mpv-handler:// 协议。
+.PARAMETER Mode
+    Full     (default): Local Video Reference Config + Bilibili Suite (本地保真画质 + B站全套)
+    Local             : Local Video Reference Config + Shaders only (仅本地视频保真画质，不装 B站组件、不改注册表)
+    Bilibili          : Bilibili Suite add-on only (仅叠加 B站推送/选集/弹幕套件，保留你原有的 mpv 渲染设置)
 
 .PARAMETER MpvDir
-    mpv 所在目录（含 mpv.exe）。不传时自动检测 C:\mpv、PATH、Scoop 等常见位置。
+    Path to mpv directory containing mpv.exe. Auto-detected if omitted.
 
 .PARAMETER Tier
-    画质性能档位：Auto（默认，按显卡自动选择）、High（中高端独显）、Balanced（主流独显/强核显）、Lite（轻薄本/低功耗核显）。
+    GPU shader tier for Local / Full mode: Auto (default), High, Balanced, Lite.
 
 .PARAMETER Proxy
-    可选 HTTP 代理地址，例如 http://127.0.0.1:7890（将同步用于下载及写入 mpv-handler/config.toml）。
+    Optional HTTP proxy URL, e.g. http://127.0.0.1:7890.
 
 .PARAMETER DryRun
-    仅检测硬件并预览将执行的路径与配置方案，不实际下载或修改任何文件/注册表。
+    Detect hardware and preview planned paths/actions without modifying any files or registry.
 
 .EXAMPLE
     .\install.ps1
-    .\install.ps1 -MpvDir "D:\Tools\mpv" -Tier High
-    .\install.ps1 -Proxy "http://127.0.0.1:7890"
+    .\install.ps1 -Mode Local
+    .\install.ps1 -Mode Bilibili
+    .\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High
     .\install.ps1 -DryRun
 #>
 
 [CmdletBinding()]
 param(
+    [ValidateSet("Full", "Local", "Bilibili")]
+    [string]$Mode = "Full",
     [string]$MpvDir = "",
     [ValidateSet("Auto", "High", "Balanced", "Lite")]
     [string]$Tier = "Auto",
@@ -58,7 +62,7 @@ function Invoke-Download($Url, $OutFile) {
     $curlArgs += $Url
     & curl.exe @curlArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "下载失败: $Url (exit=$LASTEXITCODE)"
+        throw "Download failed / 下载失败: $Url (exit=$LASTEXITCODE)"
     }
 }
 
@@ -70,12 +74,11 @@ function Get-HardwareInfo {
     foreach ($g in $gpus) {
         if ($g.Name) { $gpuNames += $g.Name }
         if ($g.CurrentHorizontalResolution -and $g.CurrentVerticalResolution) {
-            $hz = if ($g.CurrentRefreshRate) { "$($g.CurrentRefreshRate)Hz" } else { "未知刷新率" }
+            $hz = if ($g.CurrentRefreshRate) { "$($g.CurrentRefreshRate)Hz" } else { "Unknown Hz" }
             $displays += "$($g.CurrentHorizontalResolution)x$($g.CurrentVerticalResolution) @ $hz ($($g.Name))"
         }
     }
 
-    # 按显卡能力自动推荐档位（忽略虚拟显示器驱动）
     $detectedTier = "Balanced"
     $realGpus = $gpuNames | Where-Object { $_ -notmatch "Virtual|Parsec|Remote|Basic Display|Mirage|Citrix" }
     $joined = ($realGpus -join " | ")
@@ -91,9 +94,9 @@ function Get-HardwareInfo {
     }
 
     return [PSCustomObject]@{
-        Gpus        = $gpuNames
-        Displays    = $displays
-        AutoTier    = $detectedTier
+        Gpus     = $gpuNames
+        Displays = $displays
+        AutoTier = $detectedTier
     }
 }
 
@@ -102,7 +105,7 @@ function Find-MpvDirectory([string]$ExplicitDir) {
         if (Test-Path (Join-Path $ExplicitDir "mpv.exe")) {
             return (Resolve-Path $ExplicitDir).Path
         }
-        throw "指定目录中未找到 mpv.exe: $ExplicitDir"
+        throw "mpv.exe not found in / 指定目录未找到 mpv.exe: $ExplicitDir"
     }
 
     $cmd = Get-Command mpv.exe -ErrorAction SilentlyContinue
@@ -126,7 +129,6 @@ function Find-MpvDirectory([string]$ExplicitDir) {
 }
 
 function Resolve-MpvConfigDir([string]$ResolvedMpvDir) {
-    # 遵循 Windows 版 mpv 配置优先级：portable_config > exe同目录已有mpv.conf > %APPDATA%\mpv
     $portable = Join-Path $ResolvedMpvDir "portable_config"
     if (Test-Path $portable) {
         return $portable
@@ -137,32 +139,39 @@ function Resolve-MpvConfigDir([string]$ResolvedMpvDir) {
     return (Join-Path $env:APPDATA "mpv")
 }
 
+$InstallLocal = ($Mode -eq "Full" -or $Mode -eq "Local")
+$InstallBilibili = ($Mode -eq "Full" -or $Mode -eq "Bilibili")
+
 # ==============================================================================
-# 1. 硬件检测
+# 1. Hardware detection / 硬件检测
 # ==============================================================================
-Write-Step "检测本机显卡与显示器信息"
+Write-Step "Hardware & Mode Detection / 硬件与安装模式检测"
 $hw = Get-HardwareInfo
-Write-Host "  显卡: $($hw.Gpus -join ', ')"
+Write-Host "  Mode / 模式 : $Mode (Local=$InstallLocal, Bilibili=$InstallBilibili)"
+Write-Host "  GPU  / 显卡 : $($hw.Gpus -join ', ')"
 if ($hw.Displays.Count -gt 0) {
     foreach ($d in $hw.Displays) {
-        Write-Host "  显示: $d"
+        Write-Host "  Display     : $d"
     }
 }
 
 $finalTier = if ($Tier -eq "Auto") { $hw.AutoTier } else { $Tier }
-Write-Ok "渲染档位: $finalTier (自动推荐: $($hw.AutoTier))"
-Write-Host "  * 分辨率自适应: autofit=65%x65% + FSRCNNX(>1.3倍放大触发) + dscale=mitchell" -ForegroundColor DarkGray
-Write-Host "  * 刷新率自适应: video-sync=display-resample + max-video-change=1 (60~240Hz 零降调)" -ForegroundColor DarkGray
+if ($InstallLocal) {
+    Write-Ok "Shader Tier / 渲染档位: $finalTier (Auto: $($hw.AutoTier))"
+    Write-Host "  * Resolution auto-scaling : autofit=65%x65% + FSRCNNX(>1.3x) + dscale=mitchell" -ForegroundColor DarkGray
+    Write-Host "  * Refresh rate sync       : display-resample + max-video-change=1 (60-240Hz pitch-safe)" -ForegroundColor DarkGray
+}
 
 # ==============================================================================
-# 2. 定位 mpv 与配置目录
+# 2. Locate mpv / 定位 mpv 目录
 # ==============================================================================
-Write-Step "定位 mpv 安装目录"
+Write-Step "Locating mpv / 定位 mpv 安装目录"
 $resolvedMpvDir = Find-MpvDirectory $MpvDir
 if (-not $resolvedMpvDir) {
-    Write-Warn "未自动检测到 mpv.exe！"
-    Write-Host "  请先安装 mpv Windows 版（推荐 shinchiro 构建: https://sourceforge.net/projects/mpv-player-windows/files/64bit/ ），"
-    Write-Host "  解压到如 C:\mpv 后重新运行: .\install.ps1 -MpvDir `"C:\mpv`""
+    Write-Warn "mpv.exe not found! / 未自动检测到 mpv.exe！"
+    Write-Host "  Please install mpv for Windows (recommended: shinchiro 64-bit build):"
+    Write-Host "  https://sourceforge.net/projects/mpv-player-windows/files/64bit/"
+    Write-Host "  Then re-run: .\install.ps1 -Mode $Mode -MpvDir `"C:\mpv`""
     exit 1
 }
 
@@ -172,186 +181,198 @@ $mpvCom = if (Test-Path (Join-Path $resolvedMpvDir "mpv.com")) { Join-Path $reso
 $ytdlpExe = Join-Path $resolvedMpvDir "yt-dlp.exe"
 $mhDir = Join-Path $resolvedMpvDir "mpv-handler"
 
-Write-Ok "mpv 目录 : $resolvedMpvDir"
-Write-Ok "配置目录 : $configDir"
-Write-Ok "协议目录 : $mhDir"
+Write-Ok "mpv Dir    : $resolvedMpvDir"
+Write-Ok "Config Dir : $configDir"
+if ($InstallBilibili) {
+    Write-Ok "Handler Dir: $mhDir"
+}
 
 if ($DryRun) {
-    Write-Step "[DryRun] 预览完成，未对系统做任何修改。"
+    Write-Step "[DryRun] Preview complete. No files or registry keys were modified."
     exit 0
 }
 
 # ==============================================================================
-# 3. 下载最新上游组件
+# 3. Execute selected module(s) / 按所选模块执行安装
 # ==============================================================================
 $tmpDir = Join-Path $env:TEMP ("mpv_bilibili_kit_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+New-Item -ItemType Directory -Force -Path $configDir | Out-Null
 
 try {
-    Write-Step "下载最新上游组件 (yt-dlp / mpv-handler / uosc / uosc_danmaku)"
-
-    Write-Host "  -> yt-dlp.exe ..."
-    Invoke-Download "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" $ytdlpExe
-    Write-Ok "yt-dlp 已安装: $ytdlpExe"
-
-    Write-Host "  -> mpv-handler ..."
-    $mhZip = Join-Path $tmpDir "mpv-handler.zip"
-    Invoke-Download "https://github.com/akiirui/mpv-handler/releases/latest/download/mpv-handler-windows-amd64.zip" $mhZip
-    New-Item -ItemType Directory -Force -Path $mhDir | Out-Null
-    Expand-Archive -Path $mhZip -DestinationPath $mhDir -Force
-    New-Item -ItemType Directory -Force -Path (Join-Path $mhDir "cookies") | Out-Null
-    Write-Ok "mpv-handler 已安装: $mhDir"
-
-    Write-Host "  -> uosc 界面框架 ..."
-    $uoscZip = Join-Path $tmpDir "uosc.zip"
-    $uoscConfTmp = Join-Path $tmpDir "uosc.conf"
-    Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.zip" $uoscZip
-    Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.conf" $uoscConfTmp
-    New-Item -ItemType Directory -Force -Path $configDir | Out-Null
-    Expand-Archive -Path $uoscZip -DestinationPath $configDir -Force
-    Write-Ok "uosc 已安装"
-
-    # 确保 libass 在任何配置路径下都能找到 uosc 图标字体
-    $roamingFonts = Join-Path $env:APPDATA "mpv\fonts"
-    New-Item -ItemType Directory -Force -Path $roamingFonts | Out-Null
-    if (Test-Path (Join-Path $configDir "fonts")) {
-        Copy-Item -Path (Join-Path $configDir "fonts\*") -Destination $roamingFonts -Force
-    }
-
-    Write-Host "  -> uosc_danmaku (主分支，含原生 B站弹幕解析) ..."
-    $udZip = Join-Path $tmpDir "uosc_danmaku.zip"
-    $udExtract = Join-Path $tmpDir "ud_extract"
-    Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/refs/heads/main.zip" $udZip
-    Expand-Archive -Path $udZip -DestinationPath $udExtract -Force
-    $udTarget = Join-Path $configDir "scripts\uosc_danmaku"
-    if (Test-Path $udTarget) { Remove-Item -Recurse -Force $udTarget }
-    New-Item -ItemType Directory -Force -Path (Join-Path $configDir "scripts") | Out-Null
-    Move-Item -Path (Join-Path $udExtract "uosc_danmaku-main") -Destination $udTarget
-    Write-Ok "uosc_danmaku 已安装"
-
-    # 按显卡档位下载保真着色器
-    if ($finalTier -ne "Lite") {
-        Write-Step "下载保真 GLSL 着色器 (档位: $finalTier)"
-        $shadersDir = Join-Path $configDir "shaders"
-        New-Item -ItemType Directory -Force -Path $shadersDir | Out-Null
-
-        Write-Host "  -> KrigBilateral.glsl (4:2:0 色度保真还原) ..."
-        Invoke-Download "https://gist.githubusercontent.com/igv/a015fc885d5c22e6891820ad89555637/raw/KrigBilateral.glsl" (Join-Path $shadersDir "KrigBilateral.glsl")
-
-        $fsrcnnFile = if ($finalTier -eq "High") { "FSRCNNX_x2_16-0-4-1.glsl" } else { "FSRCNNX_x2_8-0-4-1.glsl" }
-        Write-Host "  -> $fsrcnnFile (低分辨率保真超分) ..."
-        Invoke-Download "https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/$fsrcnnFile" (Join-Path $shadersDir $fsrcnnFile)
-        Write-Ok "着色器已安装至: $shadersDir"
-    }
-
-    # ==========================================================================
-    # 4. 写入自适应配置文件与脚本
-    # ==========================================================================
-    Write-Step "部署配置文件与 B站选集脚本"
-
-    # 4.1 备份并写入 mpv.conf
     $mpvConfDst = Join-Path $configDir "mpv.conf"
     if (Test-Path $mpvConfDst) {
         $bak = "$mpvConfDst.bak." + (Get-Date -Format "yyyyMMdd-HHmmss")
         Copy-Item $mpvConfDst $bak -Force
-        Write-Ok "已备份原有 mpv.conf -> $bak"
+        Write-Ok "Backed up existing mpv.conf -> $bak"
     }
 
-    $mpvConfText = Get-Content (Join-Path $RepoRoot "config\mpv.conf") -Raw -Encoding UTF8
-    if ($finalTier -eq "High") {
-        $tierBlock = @"
-# [TIER_SHADERS_START] (High 档位: 中高端独显)
+    # --- Module 1: Local Video Reference Quality (local/) ---
+    if ($InstallLocal) {
+        if ($finalTier -ne "Lite") {
+            Write-Step "[Local] Downloading source-faithful GLSL shaders (Tier: $finalTier)"
+            $shadersDir = Join-Path $configDir "shaders"
+            New-Item -ItemType Directory -Force -Path $shadersDir | Out-Null
+
+            Write-Host "  -> KrigBilateral.glsl (faithful 4:2:0 chroma reconstruction) ..."
+            Invoke-Download "https://gist.githubusercontent.com/igv/a015fc885d5c22e6891820ad89555637/raw/KrigBilateral.glsl" (Join-Path $shadersDir "KrigBilateral.glsl")
+
+            $fsrcnnFile = if ($finalTier -eq "High") { "FSRCNNX_x2_16-0-4-1.glsl" } else { "FSRCNNX_x2_8-0-4-1.glsl" }
+            Write-Host "  -> $fsrcnnFile (upscaling > 1.3x only) ..."
+            Invoke-Download "https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/$fsrcnnFile" (Join-Path $shadersDir $fsrcnnFile)
+            Write-Ok "Shaders installed to: $shadersDir"
+        }
+
+        Write-Step "[Local] Writing hardware-adaptive local/mpv.conf"
+        $mpvConfText = Get-Content (Join-Path $RepoRoot "local\mpv.conf") -Raw -Encoding UTF8
+        if ($finalTier -eq "High") {
+            $tierBlock = @"
+# [TIER_SHADERS_START] (High tier: mid/high-end discrete GPU)
 glsl-shaders-append="~~/shaders/KrigBilateral.glsl"
 glsl-shaders-append="~~/shaders/FSRCNNX_x2_16-0-4-1.glsl"
 # [TIER_SHADERS_END]
 "@
-    }
-    elseif ($finalTier -eq "Balanced") {
-        $tierBlock = @"
-# [TIER_SHADERS_START] (Balanced 档位: 主流独显 / 强核显)
+        }
+        elseif ($finalTier -eq "Balanced") {
+            $tierBlock = @"
+# [TIER_SHADERS_START] (Balanced tier: mainstream dGPU / strong iGPU)
 glsl-shaders-append="~~/shaders/KrigBilateral.glsl"
 glsl-shaders-append="~~/shaders/FSRCNNX_x2_8-0-4-1.glsl"
 # [TIER_SHADERS_END]
 "@
-    }
-    else {
-        $tierBlock = @"
-# [TIER_SHADERS_START] (Lite 档位: 轻薄本 / 低功耗核显)
+        }
+        else {
+            $tierBlock = @"
+# [TIER_SHADERS_START] (Lite tier: ultrabook / low-power iGPU)
 scale=spline36
 cscale=spline36
 deband-iterations=1
 # [TIER_SHADERS_END]
 "@
+        }
+        $mpvConfText = [regex]::Replace($mpvConfText, '(?s)# \[TIER_SHADERS_START\].*?# \[TIER_SHADERS_END\]', $tierBlock)
+        Set-Content -Path $mpvConfDst -Value $mpvConfText -Encoding UTF8
+        Write-Ok "Local video mpv.conf written -> $mpvConfDst"
     }
-    $mpvConfText = [regex]::Replace($mpvConfText, '(?s)# \[TIER_SHADERS_START\].*?# \[TIER_SHADERS_END\]', $tierBlock)
 
-    $ytdlpForward = $ytdlpExe -replace '\\', '/'
-    $mpvConfText = $mpvConfText.TrimEnd() + "`n`n# 由 install.ps1 自动写入的本机 yt-dlp 路径`nscript-opts-append=ytdl_hook-ytdl_path=$ytdlpForward`n"
-    Set-Content -Path $mpvConfDst -Value $mpvConfText -Encoding UTF8
-    Write-Ok "已生成自适应 mpv.conf"
+    # --- Module 2: Bilibili Suite (bilibili/) ---
+    if ($InstallBilibili) {
+        Write-Step "[Bilibili] Downloading upstream components (yt-dlp / mpv-handler / uosc / uosc_danmaku)"
 
-    # 4.2 配置 script-opts/uosc.conf 与 uosc_danmaku.conf
-    $scriptOptsDir = Join-Path $configDir "script-opts"
-    New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null
+        Write-Host "  -> yt-dlp.exe ..."
+        Invoke-Download "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" $ytdlpExe
+        Write-Ok "yt-dlp installed: $ytdlpExe"
 
-    $uoscConfText = Get-Content $uoscConfTmp -Raw -Encoding UTF8
-    $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', '$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?弹幕开关,button:danmaku_menu,'
-    $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', 'languages=zh-hans,slang,en'
-    Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
+        Write-Host "  -> mpv-handler ..."
+        $mhZip = Join-Path $tmpDir "mpv-handler.zip"
+        Invoke-Download "https://github.com/akiirui/mpv-handler/releases/latest/download/mpv-handler-windows-amd64.zip" $mhZip
+        New-Item -ItemType Directory -Force -Path $mhDir | Out-Null
+        Expand-Archive -Path $mhZip -DestinationPath $mhDir -Force
+        New-Item -ItemType Directory -Force -Path (Join-Path $mhDir "cookies") | Out-Null
+        Write-Ok "mpv-handler installed: $mhDir"
 
-    $danmakuConfText = Get-Content (Join-Path $RepoRoot "config\script-opts\uosc_danmaku.conf") -Raw -Encoding UTF8
-    $cookieForward = (Join-Path $mhDir "cookies\www.bilibili.com.txt") -replace '\\', '/'
-    $danmakuConfText = $danmakuConfText -replace '(?m)^cookie_file=.*$', "cookie_file=$cookieForward"
-    Set-Content -Path (Join-Path $scriptOptsDir "uosc_danmaku.conf") -Value $danmakuConfText -Encoding UTF8
-    Write-Ok "已配置 uosc.conf 与 uosc_danmaku.conf（弹幕默认关闭，点击按钮/按 j 开启）"
+        Write-Host "  -> uosc UI framework ..."
+        $uoscZip = Join-Path $tmpDir "uosc.zip"
+        $uoscConfTmp = Join-Path $tmpDir "uosc.conf"
+        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.zip" $uoscZip
+        Invoke-Download "https://github.com/tomasklaen/uosc/releases/latest/download/uosc.conf" $uoscConfTmp
+        Expand-Archive -Path $uoscZip -DestinationPath $configDir -Force
+        Write-Ok "uosc installed"
 
-    # 4.3 安装 bilibili_playlist.lua
-    Copy-Item -Path (Join-Path $RepoRoot "config\scripts\bilibili_playlist.lua") -Destination (Join-Path $configDir "scripts\bilibili_playlist.lua") -Force
-    Write-Ok "已安装 B站全类型选集脚本 bilibili_playlist.lua"
+        $roamingFonts = Join-Path $env:APPDATA "mpv\fonts"
+        New-Item -ItemType Directory -Force -Path $roamingFonts | Out-Null
+        if (Test-Path (Join-Path $configDir "fonts")) {
+            Copy-Item -Path (Join-Path $configDir "fonts\*") -Destination $roamingFonts -Force
+        }
 
-    # 4.4 配置 mpv-handler/config.toml
-    $mpvComForward = $mpvCom -replace '\\', '/'
-    $tomlLines = @(
-        "mpv = `"$mpvComForward`"",
-        "ytdl = `"$ytdlpForward`""
-    )
-    if ($Proxy -ne "") {
-        $tomlLines += "proxy = `"$Proxy`""
+        Write-Host "  -> uosc_danmaku (main branch with native Bilibili danmaku) ..."
+        $udZip = Join-Path $tmpDir "uosc_danmaku.zip"
+        $udExtract = Join-Path $tmpDir "ud_extract"
+        Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/refs/heads/main.zip" $udZip
+        Expand-Archive -Path $udZip -DestinationPath $udExtract -Force
+        $udTarget = Join-Path $configDir "scripts\uosc_danmaku"
+        if (Test-Path $udTarget) { Remove-Item -Recurse -Force $udTarget }
+        New-Item -ItemType Directory -Force -Path (Join-Path $configDir "scripts") | Out-Null
+        Move-Item -Path (Join-Path $udExtract "uosc_danmaku-main") -Destination $udTarget
+        Write-Ok "uosc_danmaku installed"
+
+        Write-Step "[Bilibili] Configuring uosc, danmaku, playlist script & mpv-handler"
+        $scriptOptsDir = Join-Path $configDir "script-opts"
+        New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null
+
+        $uoscConfText = Get-Content $uoscConfTmp -Raw -Encoding UTF8
+        $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', '$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?弹幕开关,button:danmaku_menu,'
+        $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', 'languages=zh-hans,slang,en'
+        Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
+
+        $danmakuConfText = Get-Content (Join-Path $RepoRoot "bilibili\script-opts\uosc_danmaku.conf") -Raw -Encoding UTF8
+        $cookieForward = (Join-Path $mhDir "cookies\www.bilibili.com.txt") -replace '\\', '/'
+        $danmakuConfText = $danmakuConfText -replace '(?m)^cookie_file=.*$', "cookie_file=$cookieForward"
+        Set-Content -Path (Join-Path $scriptOptsDir "uosc_danmaku.conf") -Value $danmakuConfText -Encoding UTF8
+
+        Copy-Item -Path (Join-Path $RepoRoot "bilibili\scripts\bilibili_playlist.lua") -Destination (Join-Path $configDir "scripts\bilibili_playlist.lua") -Force
+        Write-Ok "Installed bilibili_playlist.lua & uosc_danmaku.conf (danmaku OFF by default)"
+
+        # Merge bilibili/bilibili.conf block idempotently into mpv.conf
+        $ytdlpForward = $ytdlpExe -replace '\\', '/'
+        $biliSnippet = (Get-Content (Join-Path $RepoRoot "bilibili\bilibili.conf") -Raw -Encoding UTF8).TrimEnd()
+        $biliBlock = @"
+# [MPV_BILIBILI_KIT_START]
+$biliSnippet
+script-opts-append=ytdl_hook-ytdl_path=$ytdlpForward
+# [MPV_BILIBILI_KIT_END]
+"@
+        $existingConf = if (Test-Path $mpvConfDst) { Get-Content $mpvConfDst -Raw -Encoding UTF8 } else { "" }
+        if ($existingConf -match '(?s)# \[MPV_BILIBILI_KIT_START\].*?# \[MPV_BILIBILI_KIT_END\]') {
+            $updatedConf = [regex]::Replace($existingConf, '(?s)# \[MPV_BILIBILI_KIT_START\].*?# \[MPV_BILIBILI_KIT_END\]', $biliBlock)
+        }
+        else {
+            $updatedConf = ($existingConf.TrimEnd() + "`n`n" + $biliBlock + "`n").TrimStart("`r", "`n")
+        }
+        Set-Content -Path $mpvConfDst -Value $updatedConf -Encoding UTF8
+        Write-Ok "Merged Bilibili add-on block into mpv.conf"
+
+        # Write mpv-handler/config.toml
+        $mpvComForward = $mpvCom -replace '\\', '/'
+        $tomlLines = @(
+            "mpv = `"$mpvComForward`"",
+            "ytdl = `"$ytdlpForward`""
+        )
+        if ($Proxy -ne "") {
+            $tomlLines += "proxy = `"$Proxy`""
+        }
+        else {
+            $tomlLines += '# proxy = "http://127.0.0.1:7890"'
+        }
+        Set-Content -Path (Join-Path $mhDir "config.toml") -Value ($tomlLines -join "`n") -Encoding UTF8
+
+        # Register mpv-handler:// protocol in HKCU (no UAC needed)
+        Write-Step "[Bilibili] Registering mpv-handler:// URL protocol (HKCU, no Admin needed)"
+        $mhExe = Join-Path $mhDir "mpv-handler.exe"
+        $mhDbg = Join-Path $mhDir "mpv-handler-debug.exe"
+        $protocols = @(
+            @{ Key = "mpv-handler"; Name = "URL:MPV Handler"; Type = "application/x-mpv-handler"; Exe = $mhExe },
+            @{ Key = "mpv-handler-debug"; Name = "URL:MPV Handler Debug"; Type = "application/x-mpv-handler-debug"; Exe = $mhDbg }
+        )
+        foreach ($proto in $protocols) {
+            $base = "HKCU:\Software\Classes\$($proto.Key)"
+            New-Item -Path "$base\DefaultIcon" -Force | Out-Null
+            New-Item -Path "$base\shell\open\command" -Force | Out-Null
+            Set-ItemProperty -Path $base -Name "(Default)" -Value $proto.Name
+            Set-ItemProperty -Path $base -Name "Content Type" -Value $proto.Type
+            Set-ItemProperty -Path $base -Name "URL Protocol" -Value ""
+            Set-ItemProperty -Path "$base\DefaultIcon" -Name "(Default)" -Value "`"$mpvExe`",0"
+            Set-ItemProperty -Path "$base\shell\open\command" -Name "(Default)" -Value "`"$($proto.Exe)`" `"%1`""
+        }
+        Write-Ok "Registered mpv-handler:// & mpv-handler-debug://"
     }
-    else {
-        $tomlLines += '# proxy = "http://127.0.0.1:7890"'
-    }
-    Set-Content -Path (Join-Path $mhDir "config.toml") -Value ($tomlLines -join "`n") -Encoding UTF8
-    Write-Ok "已写入 mpv-handler/config.toml"
-
-    # ==========================================================================
-    # 5. 注册浏览器协议 mpv-handler:// 与 mpv-handler-debug:// (HKCU 免管理员)
-    # ==========================================================================
-    Write-Step "注册浏览器 URL 协议 (mpv-handler://)"
-    $mhExe = Join-Path $mhDir "mpv-handler.exe"
-    $mhDbg = Join-Path $mhDir "mpv-handler-debug.exe"
-
-    $protocols = @(
-        @{ Key = "mpv-handler"; Name = "URL:MPV Handler"; Type = "application/x-mpv-handler"; Exe = $mhExe },
-        @{ Key = "mpv-handler-debug"; Name = "URL:MPV Handler Debug"; Type = "application/x-mpv-handler-debug"; Exe = $mhDbg }
-    )
-    foreach ($proto in $protocols) {
-        $base = "HKCU:\Software\Classes\$($proto.Key)"
-        New-Item -Path "$base\DefaultIcon" -Force | Out-Null
-        New-Item -Path "$base\shell\open\command" -Force | Out-Null
-        Set-ItemProperty -Path $base -Name "(Default)" -Value $proto.Name
-        Set-ItemProperty -Path $base -Name "Content Type" -Value $proto.Type
-        Set-ItemProperty -Path $base -Name "URL Protocol" -Value ""
-        Set-ItemProperty -Path "$base\DefaultIcon" -Name "(Default)" -Value "`"$mpvExe`",0"
-        Set-ItemProperty -Path "$base\shell\open\command" -Name "(Default)" -Value "`"$($proto.Exe)`" `"%1`""
-    }
-    Write-Ok "协议注册完成（无需管理员权限）"
 
     Write-Host "`n============================================================" -ForegroundColor Green
-    Write-Host " 安装完成！接下来只需在 Chrome 中完成 2 步：" -ForegroundColor Green
-    Write-Host " 1. 安装 Tampermonkey + Play with MPV 脚本 (GreasyFork #416271)"
-    Write-Host " 2. (推荐) 导出 B站 Cookie 至: $(Join-Path $mhDir 'cookies\www.bilibili.com.txt')"
-    Write-Host "    详细图文说明见 docs\chrome-setup.md"
+    Write-Host " Installation complete (Mode: $Mode) / 安装完成！" -ForegroundColor Green
+    if ($InstallBilibili) {
+        Write-Host " Next step (Chrome): see docs\chrome-setup.md or docs\chrome-setup.zh-CN.md"
+        Write-Host " Cookie path: $(Join-Path $mhDir 'cookies\www.bilibili.com.txt')"
+    }
     Write-Host "============================================================`n" -ForegroundColor Green
 }
 finally {

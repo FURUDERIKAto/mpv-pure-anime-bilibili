@@ -1,91 +1,130 @@
 # mpv-bilibili-kit
 
-一套面向 **Windows** 用户的 **mpv 保真画质配置 + B 站一键推送 / 全类型选集 / 按需弹幕** 开箱即用方案。
+**English** | [简体中文](README.zh-CN.md)
 
-设计初衷：**在 100% 忠实原片亮度、色彩与胶片/动漫质感的前提下追求最佳清晰度**，同时兼顾：
-- 本地下载的 **日本番剧**（完整保留 ASS 特效字幕与排版）
-- 本地下载的 **1080p / 4K HDR 美剧**（克制去色带，保留胶片纹理，BT.2390 准确色调映射）
-- 浏览器刷 **B 站视频**（一键拉起本地 mpv、自动同步分 P / 合集 / 番剧选集、默认无弹幕并支持一键开关）
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#quick-install-windows)
+[![Support](https://img.shields.io/badge/Support-disk.furuderika.cyou-ff69b4.svg)](https://disk.furuderika.cyou/)
 
----
+A modular, hardware-adaptive **Windows mpv** kit built around two clear modules:
 
-## 核心特性
+1. **Local Video (`local/`)** — Source-faithful reference image quality for downloaded Japanese anime (full ASS subtitle fidelity) and 1080p/4K HDR TV shows & movies.
+2. **Bilibili Integration (`bilibili/`)** — One-click Chrome-to-mpv playback, automatic playlist sync for multi-part / collection / bangumi videos, and default-OFF on-demand danmaku.
 
-- **绝对保真，不改色不改亮度**：仅使用无偏色度还原（`KrigBilateral`）与条件触发超分（`FSRCNNX`），不引入会改变线条/亮度/对比度的锐化或滤镜；4K 缩图采用线性光 `dscale=mitchell`，HDR 安全。
-- **全硬件自动适配**：无需手动为不同屏幕分辨率、刷新率或显卡改参数（详见下方原理说明）。
-- **B 站全类型选集支持（`bilibili_playlist.lua`）**：打开 B 站视频页推送到 mpv 后，后台自动把 **分 P 视频 / UP 主视频合集（`ugc_season`）/ 番剧剧集** 同步至 mpv 播放列表，不中断当前播放，直接支持“上一个 / 下一个”、中文选集列表与自动连播。
-- **弹幕默认关闭、一键开关**：看本地番剧/美剧与 B 站视频时画面默认纯净；想看弹幕时点击底部控制栏「弹幕开关」按钮或按 `j` 即可自动抓取并渲染。
-- **退出全屏自动缩小居中**：全屏观看后按 `f` / `Esc` / 双击退出，自动按屏幕比例缩小为 `65%` 居中窗口，不再贴满整屏。
-- **零隐私文件、免管理员安装**：仓库不包含任何 Cookie、观看历史或大型二进制文件；安装脚本通过 `HKCU` 注册浏览器协议，无需 UAC 管理员权限，并会自动备份你原有的 `mpv.conf`。
+> **Core Philosophy**: Maximize clarity and playback smoothness while staying **100% faithful to the original video source** — zero brightness/color/gamma shift, no artificial sharpening or fake soap-opera motion, and original audio pitch & speed across 60–240 Hz displays.
 
 ---
 
-## 不同物理设备如何自动适配？
+## Project Structure (Two Modules)
 
-这套配置通过 **mpv 运行时自适应规则 + 安装脚本显卡分级** 匹配不同用户的物理设备：
+```text
+mpv-bilibili-kit/
+├── local/                       # Module 1: Local Video Reference Quality (standalone)
+│   └── mpv.conf                 # Source-faithful rendering, ASS subs, adaptive sync & windowing
+├── bilibili/                    # Module 2: Bilibili Web Integration (add-on)
+│   ├── bilibili.conf            # uosc UI & yt-dlp add-on config
+│   ├── scripts/
+│   │   └── bilibili_playlist.lua  # Auto-loads multi-part / UGC collection / bangumi playlists
+│   ├── script-opts/
+│   │   └── uosc_danmaku.conf    # Danmaku OFF by default; click toggle or press 'j' on demand
+│   └── mpv-handler/
+│       └── config.toml.example  # mpv-handler template
+├── docs/
+│   ├── chrome-setup.md          # Chrome setup guide (English)
+│   └── chrome-setup.zh-CN.md    # Chrome setup guide (简体中文)
+├── install.ps1                  # Hardware-adaptive Windows installer (-Mode Full / Local / Bilibili)
+└── uninstall.ps1                # Removes mpv-handler:// registry entries
+```
 
-| 硬件维度 | 支持范围 | 自适应机制 |
+### Module 1: Local Video (`local/`)
+Designed for users watching downloaded anime (BDrip / WebRip MKV) and TV shows / movies (1080p / 4K HDR):
+- **Source-Faithful Shaders**:
+  - `KrigBilateral.glsl` — Unbiased 4:2:0 → 4:4:4 chroma reconstruction (operates strictly on chroma; zero luminance or color shift).
+  - `FSRCNNX` — Activates **only** when upscaling > 1.3× (e.g., 720p → 1080p or 1080p → 2K/4K); completely dormant on 1:1 native playback and 4K downscaling.
+  - Linear-light `dscale=mitchell` for 4K → 1080p/2K downscaling (HDR-safe, zero brightness drift).
+- **Conservative Debanding**: `iterations=2 / threshold=32 / range=16 / grain=4` cleans 8-bit compression banding while preserving live-action film grain and clean anime artwork (press `h` anytime to toggle).
+- **Full ASS Subtitle Fidelity**: `sub-ass-override=no` + `blend-subtitles=yes` preserves fansub fonts, colors, animations, and screen signs at native screen resolution.
+- **Smart Exit-Fullscreen Window**: Exits fullscreen into a centered `65% × 65%` window instead of filling the whole monitor.
+
+### Module 2: Bilibili Integration (`bilibili/`)
+Adds full Bilibili streaming ergonomics on top of mpv (can be installed together with `Local`, or layered onto your own existing `mpv.conf`):
+- **One-Click Browser Playback**: Uses `mpv-handler` + `yt-dlp` + `Play with MPV` userscript (no UAC/Admin needed for protocol registration).
+- **Automatic Bilibili Playlists (`bilibili_playlist.lua`)**: Automatically expands all 3 Bilibili episode list types into mpv's playlist without interrupting playback, complete with Chinese titles, Next/Prev switching, and autoplay:
+  1. Multi-part videos (`?p=1..N`)
+  2. Uploader collections (`ugc_season`, multi-BV episode lists)
+  3. Bangumi / series (`/bangumi/play/ep...` & `ss...`)
+- **On-Demand Danmaku (OFF by Default)**: Powered by `uosc` + `uosc_danmaku`. All local and online videos stay clean by default; click the bottom bar toggle button or press `j` whenever you want to load and display danmaku.
+
+---
+
+## Automatic Hardware Adaptation
+
+No manual per-monitor tweaking required:
+
+| Hardware | Supported Range | How It Adapts |
 | :--- | :--- | :--- |
-| **显示器分辨率** | 1080p / 2K (1440p) / 4K (2160p) / 带鱼屏 | • 窗口尺寸采用相对比例 `autofit=65%x65%`（1080p→1248×702，2K→1664×936，4K→2496×1404）<br>• `FSRCNNX` 内置 `OUTPUT/LUMA > 1.3` 条件：1080p 屏仅放大 ≤720p 片源，2K/4K 屏自动对 1080p 与 720p 超分，原生 1:1 与 4K 缩图自动跳过<br>• `KrigBilateral` 对所有 4:2:0 片源无偏还原色度，与屏幕分辨率无关 |
-| **显示器刷新率** | 60 / 75 / 120 / 144 / 165 / 240 Hz | • `video-sync=display-resample` 运行时自动读取 Windows 真实刷新率并配合 `interpolation=yes` 平滑插值<br>• **`video-sync-max-video-change=1`**（关键）：23.976fps 番剧/美剧在 120/144/240Hz 仅微调 0.1% 完美整除，同时避免 **144Hz 屏播放 30fps / 25fps B 站视频时被强行减速 4% 导致人声降调变沉** |
-| **显卡性能档位** | NVIDIA / AMD / Intel 独显与核显 | • `hwdec=auto-safe` 跨品牌自动硬解，遇到不支持的 10-bit/AV1 编码平滑回退 CPU 软解<br>• `install.ps1` 自动识别显卡并匹配三档方案：`High`（`FSRCNNX 16-0-4-1`）、`Balanced`（`FSRCNNX 8-0-4-1`）、`Lite`（纯 `spline36` 低功耗） |
-| **色深与 HDR** | 8-bit / 10-bit、SDR / HDR | • `dither-depth=auto` + `target-colorspace-hint=yes` + `tone-mapping=bt.2390` 自动匹配显示器位深与 SDR/HDR 能力 |
+| **Display Resolution** | 1080p / 2K (1440p) / 4K (2160p) / Ultrawide | • Percentage-based window sizing `autofit=65%x65%` (`1248×702` @ 1080p, `1664×936` @ 2K, `2496×1404` @ 4K)<br>• `FSRCNNX` checks `OUTPUT/LUMA > 1.3` dynamically at runtime<br>• `KrigBilateral` works identically at every resolution |
+| **Refresh Rate** | 60 / 75 / 120 / 144 / 165 / 240 Hz | • `video-sync=display-resample` + `interpolation=yes` (`tscale=oversample`) reads real Windows refresh rate<br>• **`video-sync-max-video-change=1`** locks 23.976fps anime/film to 120/144/240Hz (+0.1%, inaudible) while **preventing 144Hz monitors from slowing 30fps/25fps videos by 4% and pitching voices down** |
+| **GPU Tier** | NVIDIA / AMD / Intel (dGPU & iGPU) | • `hwdec=auto-safe` works cross-vendor and safely falls back to CPU for unsupported 10-bit/AV1<br>• `install.ps1` auto-detects your GPU and selects `High` (`FSRCNNX 16-0-4-1`), `Balanced` (`FSRCNNX 8-0-4-1`), or `Lite` (`spline36`) |
+| **Bit Depth & HDR** | 8-bit / 10-bit, SDR / HDR | • `dither-depth=auto` + `target-colorspace-hint=yes` + `tone-mapping=bt.2390` auto-matches display capabilities |
 
 ---
 
-## 快速安装（Windows）
+## Quick Install (Windows)
 
-### 前置条件
-请先安装 Windows 版 **mpv**（推荐 [shinchiro 64-bit 构建](https://sourceforge.net/projects/mpv-player-windows/files/64bit/)，解压到例如 `C:\mpv`）。
+### Prerequisite
+Install **mpv for Windows** (recommended: [shinchiro 64-bit build](https://sourceforge.net/projects/mpv-player-windows/files/64bit/), extracted e.g. to `C:\mpv`).
 
-### 第一步：一键配置本地环境
-克隆本仓库（或右上角 `Code → Download ZIP` 解压）后，在仓库目录打开 PowerShell 运行：
+### Step 1: Clone & Run `install.ps1`
 
 ```powershell
 git clone https://github.com/FURUDERIKAto/mpv-bilibili-kit.git
 cd mpv-bilibili-kit
 
-# 自动检测 mpv 路径、显卡、分辨率与刷新率并完成全部配置
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+# Option A: Full install (Module 1 Local Video + Module 2 Bilibili Suite) [Default]
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full
+
+# Option B: Local Video Only (pure reference playback; no yt-dlp, no mpv-handler, no registry edits)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Local
+
+# Option C: Bilibili Suite Only (adds Bilibili push/playlists/danmaku while keeping your existing rendering config)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
 ```
 
-常用可选参数：
+Useful optional flags:
 ```powershell
-# 先预览硬件检测结果和目标路径，不改动任何文件
+# Preview hardware detection & target paths without changing anything
 .\install.ps1 -DryRun
 
-# 手动指定 mpv 路径和性能档位 (Auto / High / Balanced / Lite)
-.\install.ps1 -MpvDir "D:\Tools\mpv" -Tier High
-
-# 如果访问 GitHub 需要代理
-.\install.ps1 -Proxy "http://127.0.0.1:7890"
+# Override mpv path, GPU tier (Auto / High / Balanced / Lite), or HTTP proxy
+.\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Proxy "http://127.0.0.1:7890"
 ```
 
-### 第二步：配置 Chrome 浏览器一键推送
-详见 [docs/chrome-setup.md](docs/chrome-setup.md)，只需 2 分钟：
-1. 安装 **Tampermonkey**（或 Violentmonkey）并开启“允许运行用户脚本”；
-2. 安装脚本 **[Play with MPV](https://greasyfork.org/scripts/416271-play-with-mpv)**；
-3. （推荐）用 **Get cookies.txt LOCALLY** 导出 B 站 Cookie 为 `www.bilibili.com.txt` 放入 `mpv-handler\cookies\`，解锁 1080P 高码率 / 4K / 大会员画质与音质。
+### Step 2: Chrome Setup (For `Full` / `Bilibili` Mode)
+Follow [docs/chrome-setup.md](docs/chrome-setup.md) (takes ~2 minutes):
+1. Install **Tampermonkey** (or Violentmonkey) and enable **Allow User Scripts** in `chrome://extensions`.
+2. Install **[Play with MPV](https://greasyfork.org/scripts/416271-play-with-mpv)**.
+3. *(Recommended)* Export your Bilibili cookie as `www.bilibili.com.txt` into `<mpv-dir>\mpv-handler\cookies\` to unlock 1080P High Bitrate / 4K / VIP streams.
 
 ---
 
-## 常用快捷键
+## Useful Shortcuts
 
-| 按键 / 操作 | 功能 |
+| Shortcut / Control | Action |
 | :--- | :--- |
-| `j` 或点击底部开关按钮 | 开关弹幕（默认关闭，首次开启自动抓取 B 站/本地番剧弹幕） |
-| `Ctrl+d` 或点击放大镜 | 手动搜索 / 切换弹幕源 |
-| 点击底部网格图标 | 打开弹幕总设置（字号、透明度、速度、延迟、屏蔽词） |
-| `<` / `>` 或底部上下集按钮 | 切换 B 站选集（分 P / 合集 / 番剧）的上一集 / 下一集 |
-| 点击右下角列表图标 | 打开中文选集目录直接选播 |
-| `f` / `Esc` / 双击画面 | 切换全屏 / 退出全屏（自动缩小为 65% 居中窗口） |
-| `h` | 实时开关去色带效果对比 |
+| `j` or bottom toggle button | Toggle danmaku ON/OFF (OFF by default; auto-fetches on first enable) |
+| `Ctrl+d` or search icon | Search / switch danmaku source manually |
+| Grid icon on bottom bar | Open full danmaku style & filter menu |
+| `<` / `>` or Prev / Next buttons | Previous / Next episode in Bilibili playlist |
+| Playlist icon (bottom-right) | Browse & jump to any episode in the Bilibili collection |
+| `f` / `Esc` / Double-click | Toggle fullscreen (exits into centered 65% window) |
+| `h` | Toggle debanding on/off for live A/B comparison |
 
 ---
 
-## 卸载协议
+## Uninstall Protocol
 
-如需移除本脚本注册的 `mpv-handler://` 系统协议，运行：
+To remove the `mpv-handler://` registry entries:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
@@ -93,17 +132,21 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 ---
 
-## 致谢与上游项目
+## Support
 
-本项目仅包含配置模板、B 站选集脚本与安装编排脚本，核心能力由以下优秀开源项目提供：
+If this project helps you enjoy anime, TV shows, or Bilibili with better quality, feel free to support me by visiting my site:
+
+👉 **https://disk.furuderika.cyou/**
+
+---
+
+## Credits & License
+
+This repository contains configuration files, `bilibili_playlist.lua`, and installer scripts licensed under the [MIT License](LICENSE). All downloaded upstream tools remain under their respective licenses:
 
 - [mpv-player/mpv](https://github.com/mpv-player/mpv)
 - [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - [akiirui/mpv-handler](https://github.com/akiirui/mpv-handler) & [Play with MPV](https://greasyfork.org/scripts/416271-play-with-mpv)
 - [tomasklaen/uosc](https://github.com/tomasklaen/uosc)
 - [Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)
-- [igv](https://gist.github.com/igv)（`KrigBilateral` / `FSRCNNX`）
-
-## License
-
-本仓库自研脚本与配置以 [MIT License](LICENSE) 开源。安装脚本自动下载的第三方组件分别遵循其各自上游开源协议。
+- [igv](https://gist.github.com/igv) (`KrigBilateral` / `FSRCNNX`)
