@@ -21,7 +21,7 @@
     Skip installing uosc & uosc_danmaku (keeps native mpv UI and borders; ideal for minimalist / English-only setups).
 
 .PARAMETER Proxy
-    Optional HTTP proxy URL, e.g. http://127.0.0.1:7890.
+    Optional HTTP proxy override for downloads and browser playback. Without it, browser playback follows Windows proxy settings at launch.
 
 .PARAMETER DryRun
     Detect hardware & language and preview planned actions without modifying any files or registry.
@@ -215,7 +215,7 @@ if (-not $resolvedMpvDir) {
 
 $configDir = Resolve-MpvConfigDir $resolvedMpvDir
 $mpvExe = Join-Path $resolvedMpvDir "mpv.exe"
-$mpvCom = if (Test-Path (Join-Path $resolvedMpvDir "mpv.com")) { Join-Path $resolvedMpvDir "mpv.com" } else { $mpvExe }
+$launcher = Join-Path $resolvedMpvDir "mpv-proxy-launcher.exe"
 $ytdlpExe = Join-Path $resolvedMpvDir "yt-dlp.exe"
 $mhDir = Join-Path $resolvedMpvDir "mpv-handler"
 
@@ -238,6 +238,20 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 New-Item -ItemType Directory -Force -Path $configDir | Out-Null
 
 try {
+    if ($InstallBilibili) {
+        $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+        if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'The Windows .NET Framework C# compiler is required for the Bilibili launcher.' }
+        if ($Proxy) {
+            $proxyUri = $null
+            if (![Uri]::TryCreate($Proxy, [UriKind]::Absolute, [ref]$proxyUri) -or $proxyUri.Scheme -notin @('http','https') -or !$proxyUri.Host) {
+                throw '-Proxy requires an HTTP or HTTPS proxy URL.'
+            }
+        }
+        $launcherBuild = Join-Path $tmpDir 'mpv-proxy-launcher.exe'
+        $launcherSource = Join-Path $RepoRoot 'bilibili\mpv-handler\mpv-proxy-launcher.cs'
+        & $csc /nologo /target:exe "/out:$launcherBuild" $launcherSource
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to build the mpv proxy launcher.' }
+    }
     $mpvConfDst = Join-Path $configDir "mpv.conf"
     if (Test-Path $mpvConfDst) {
         $bak = "$mpvConfDst.bak." + (Get-Date -Format "yyyyMMdd-HHmmss")
@@ -382,18 +396,15 @@ border=no
         Set-ManagedBlock -FilePath $mpvConfDst -StartMarker "# [MPV_PURE_ANIME_BILI_START]" -EndMarker "# [MPV_PURE_ANIME_BILI_END]" -BlockContent $biliBlock
         Write-Ok "Merged Bilibili add-on block into mpv.conf"
 
-        $mpvComForward = $mpvCom -replace '\\', '/'
+        Copy-Item -LiteralPath $launcherBuild -Destination $launcher -Force
+        $launcherForward = $launcher -replace '\\', '/'
         $tomlLines = @(
-            "mpv = `"$mpvComForward`"",
+            "mpv = `"$launcherForward`"",
             "ytdl = `"$ytdlpForward`""
         )
-        if ($Proxy -ne "") {
-            $tomlLines += "proxy = `"$Proxy`""
-        }
-        else {
-            $tomlLines += '# proxy = "http://127.0.0.1:7890"'
-        }
-        Set-Content -Path (Join-Path $mhDir "config.toml") -Value ($tomlLines -join "`n") -Encoding UTF8
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $mhDir 'config.toml'), ($tomlLines -join "`n"), $utf8NoBom)
+        [IO.File]::WriteAllText((Join-Path $mhDir 'playback-proxy.conf'), $Proxy, $utf8NoBom)
 
         Write-Step "[Bilibili] Registering mpv-handler:// URL protocol (HKCU, no Admin needed)"
         $mhExe = Join-Path $mhDir "mpv-handler.exe"

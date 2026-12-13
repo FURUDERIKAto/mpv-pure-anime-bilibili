@@ -102,6 +102,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
 .\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Lang zh -Proxy "http://127.0.0.1:7890"
 ```
 
+浏览器播放（`Full` / `Bilibili`）每次启动时读取 Windows 为 B 站选择的代理。系统选择直连时，仅播放器及其子进程忽略残留代理变量，不改全局设置。`-Proxy` 可显式指定播放代理，也用于安装下载。旧用户需重新运行更新后的安装脚本。
+
 ### 第二步：Chrome 浏览器配置（`Full` / `Bilibili` 模式）
 详见 [docs/chrome-setup.zh-CN.md](docs/chrome-setup.zh-CN.md)（约 2 分钟）：
 1. 安装 **Tampermonkey**（或 Violentmonkey），并在 `chrome://extensions` 开启“允许运行用户脚本”；

@@ -108,6 +108,8 @@ Useful optional flags:
 .\install.ps1 -Mode Full -MpvDir "D:\Tools\mpv" -Tier High -Lang en -Proxy "http://127.0.0.1:7890"
 ```
 
+Browser playback (`Full` / `Bilibili`) reads the Windows proxy route for Bilibili on each launch. If Windows selects a direct connection, stale proxy variables are ignored for the player and its child tools only. `-Proxy` explicitly overrides the playback proxy and also applies to installer downloads. Re-run the updated installer to enable this on an existing installation.
+
 ### Step 2: Chrome Setup (For `Full` / `Bilibili` Mode)
 Follow [docs/chrome-setup.md](docs/chrome-setup.md) (takes ~2 minutes):
 1. Install **Tampermonkey** (or Violentmonkey) and enable **Allow User Scripts** in `chrome://extensions`.
