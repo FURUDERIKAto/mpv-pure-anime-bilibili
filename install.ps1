@@ -7,6 +7,7 @@
     Full     (default): Local Video Reference Config + On-Demand Danmaku + Bilibili Suite
     Local             : Local Video Reference Config + Shaders + On-Demand Danmaku (no yt-dlp / mpv-handler / registry)
     Bilibili          : Bilibili Suite + On-Demand Danmaku add-on (preserves your existing mpv rendering config)
+    Danmaku           : Update just uosc_danmaku in an existing installation
 
 .PARAMETER MpvDir
     Path to mpv directory containing mpv.exe. Auto-detected if omitted.
@@ -31,13 +32,14 @@
     .\install.ps1 -Mode Local
     .\install.ps1 -Mode Local -NoDanmaku
     .\install.ps1 -Mode Bilibili
+    .\install.ps1 -Mode Danmaku
     .\install.ps1 -Mode Full -Lang en -Tier High
     .\install.ps1 -DryRun
 #>
 
 [CmdletBinding()]
 param(
-    [ValidateSet("Full", "Local", "Bilibili")]
+    [ValidateSet("Full", "Local", "Bilibili", "Danmaku")]
     [string]$Mode = "Full",
     [string]$MpvDir = "",
     [ValidateSet("Auto", "High", "Balanced", "Lite")]
@@ -174,6 +176,44 @@ function Set-ManagedBlock([string]$FilePath, [string]$StartMarker, [string]$EndM
     Set-Content -Path $FilePath -Value $updated -Encoding UTF8
 }
 
+function Install-DanmakuPlugin {
+    # Keep the plugin and its patch in sync. Stage everything outside mpv's script discovery path.
+    $revision = 'b1d98d3de600c9e1ecbad5c50d9b4aaa82afa203'
+    $archive = Join-Path $tmpDir 'uosc_danmaku.zip'
+    $scriptsDir = Join-Path $configDir 'scripts'
+    $target = Join-Path $scriptsDir 'uosc_danmaku'
+    $stage = Join-Path $configDir ('.danmaku-' + [Guid]::NewGuid().ToString('N'))
+    $backup = $null
+    Write-Step "[Danmaku] Installing uosc_danmaku with source and quota fixes / 安装弹幕插件及修复补丁"
+    Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/$revision.zip" $archive
+    try {
+        Expand-Archive -LiteralPath $archive -DestinationPath $stage
+        $plugin = Join-Path $stage "uosc_danmaku-$revision"
+        & (Join-Path $RepoRoot 'bilibili\apply-danmaku-patch.ps1') -PluginDir $plugin
+        New-Item -ItemType Directory -Force -Path $scriptsDir | Out-Null
+        if (Test-Path -LiteralPath $target) {
+            $backup = Join-Path $configDir ('uosc_danmaku.bak.' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+            [IO.Directory]::Move($target, $backup)
+        }
+        try {
+            [IO.Directory]::Move($plugin, $target)
+        }
+        catch {
+            if ($backup) { [IO.Directory]::Move($backup, $target) }
+            throw
+        }
+        if ($backup) { Write-Ok "Previous plugin / 旧插件备份: $backup" }
+        Write-Ok "Patched plugin / 弹幕插件: $target"
+    }
+    finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    }
+}
+
+if ($Mode -eq 'Danmaku' -and $NoDanmaku) {
+    throw 'Choose either -Mode Danmaku or -NoDanmaku. / 仅更新弹幕时请去掉 -NoDanmaku。'
+}
+
 $InstallLocal = ($Mode -eq "Full" -or $Mode -eq "Local")
 $InstallBilibili = ($Mode -eq "Full" -or $Mode -eq "Bilibili")
 $InstallDanmaku = (-not $NoDanmaku)
@@ -221,6 +261,14 @@ $mhDir = Join-Path $resolvedMpvDir "mpv-handler"
 
 Write-Ok "mpv Dir    : $resolvedMpvDir"
 Write-Ok "Config Dir : $configDir"
+if ($Mode -eq 'Danmaku') {
+    foreach ($script in 'uosc', 'uosc_danmaku') {
+        if (!(Test-Path -LiteralPath (Join-Path $configDir "scripts\$script\main.lua") -PathType Leaf)) {
+            throw "Missing $script. Use Local, Bilibili or Full for a first install. / 首次安装请选择 Local、Bilibili 或 Full。"
+        }
+    }
+    Write-Ok 'Update uosc_danmaku only / 仅更新弹幕插件，保留个人配置'
+}
 if ($InstallBilibili) {
     Write-Ok "Handler Dir: $mhDir"
 }
@@ -238,6 +286,11 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 New-Item -ItemType Directory -Force -Path $configDir | Out-Null
 
 try {
+    if ($Mode -eq 'Danmaku') {
+        Install-DanmakuPlugin
+        Write-Ok 'Restart mpv to use the update. / 重新打开 mpv 即可使用。'
+        return
+    }
     if ($InstallBilibili) {
         $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
         if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'The Windows .NET Framework C# compiler is required for the Bilibili launcher.' }
@@ -325,19 +378,12 @@ deband-iterations=1
 
         $roamingFonts = Join-Path $env:APPDATA "mpv\fonts"
         New-Item -ItemType Directory -Force -Path $roamingFonts | Out-Null
-        if (Test-Path (Join-Path $configDir "fonts")) {
+        $configFonts = Join-Path $configDir 'fonts'
+        if ($configFonts -ne $roamingFonts -and (Test-Path -LiteralPath $configFonts)) {
             Copy-Item -Path (Join-Path $configDir "fonts\*") -Destination $roamingFonts -Force
         }
 
-        Write-Host "  -> uosc_danmaku (main branch with local Dandanplay + native Bilibili support) ..."
-        $udZip = Join-Path $tmpDir "uosc_danmaku.zip"
-        $udExtract = Join-Path $tmpDir "ud_extract"
-        Invoke-Download "https://github.com/Tony15246/uosc_danmaku/archive/refs/heads/main.zip" $udZip
-        Expand-Archive -Path $udZip -DestinationPath $udExtract -Force
-        $udTarget = Join-Path $configDir "scripts\uosc_danmaku"
-        if (Test-Path $udTarget) { Remove-Item -Recurse -Force $udTarget }
-        New-Item -ItemType Directory -Force -Path (Join-Path $configDir "scripts") | Out-Null
-        Move-Item -Path (Join-Path $udExtract "uosc_danmaku-main") -Destination $udTarget
+        Install-DanmakuPlugin
 
         $scriptOptsDir = Join-Path $configDir "script-opts"
         New-Item -ItemType Directory -Force -Path $scriptOptsDir | Out-Null

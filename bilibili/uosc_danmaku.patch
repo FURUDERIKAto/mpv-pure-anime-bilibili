@@ -1,0 +1,854 @@
+--- a/apis/dandanplay.lua
++++ b/apis/dandanplay.lua
+@@ -20,37 +20,30 @@
+ end
+
+--- 写入history.json
+--- 读取episodeId获取danmaku
+-function set_episode_id(input, from_menu, api_server)
+-    from_menu = from_menu or false
+-    DANMAKU.source = "dandanplay"
+-    local selected_server = api_server
+-    for url, source in pairs(DANMAKU.sources) do
+-        if source.from == "api_server" then
+-            if not source.from_history then
+-                DANMAKU.sources[url] = nil
+-            else
+-                DANMAKU.sources[url]["data"] = nil
+-            end
+-        end
+-    end
+-
+-    if not api_server then
+-        if DANMAKU.api_server ~= nil then
+-            selected_server = DANMAKU.api_server
+-        else
+-            local servers = get_api_server_list(options.api_server)
+-            if servers and #servers > 0 then
+-                selected_server = servers[1]
+-            end
+-        end
+-    end
+-
+-    DANMAKU.api_server = selected_server
+-
++-- Keep titles and history attached to the last successful selection while loading.
++function set_episode_id(input, from_menu, api_server, anime, episode)
+     local episodeId = tonumber(input)
+-    write_history(episodeId, selected_server)
++    if not episodeId then return end
+     set_danmaku_button()
+-    fetch_danmaku(episodeId, from_menu, selected_server)
++    fetch_danmaku(episodeId, from_menu, api_server, anime, episode)
++end
++
++-- Save an association only when that source has provided usable comments.
++local function store_source(url, list, origin)
++    if not list or #list == 0 then return false end
++    local source = DANMAKU.sources[url] or {from = origin or "user_custom"}
++    source.data = list
++    DANMAKU.sources[url] = source
++    if source.remember then
++        add_source_to_history(url, source)
++        source.remember = nil
++    end
++    local selection = DANMAKU.comment_request
++    if selection and selection.url == url and not selection.saved then
++        DANMAKU.anime, DANMAKU.episode = selection.anime, selection.episode
++        DANMAKU.source, DANMAKU.extra = selection.site, selection.extra
++        selection.saved = true
++        write_history()
++    end
++    return true
+ end
+
+@@ -58,5 +51,8 @@
+ function get_danmaku_fallback(query)
+     local function do_fallback()
+-        if options.fallback_server == "" then return end
++        if options.fallback_server == "" then
++            show_message("未获取到弹幕，请检查分集链接或更换来源", 4)
++            return
++        end
+         local url = options.fallback_server .. "/?ac=dm&url=" .. query
+         msg.verbose("尝试获取弹幕：" .. url)
+@@ -67,14 +63,11 @@
+         fetch_danmaku_data(args, function(data)
+             if data ~= nil and data["xml"] ~= nil then
+-                if DANMAKU.sources[query] ~= nil then
+-                    DANMAKU.sources[query]["data"] = data["xml"]
+-                else
+-                    DANMAKU.sources[query] = {from = "user_custom", data = data["xml"]}
+-                end
++                store_source(query, data.xml)
+                 load_danmaku(true)
+                 return
+             end
+
+-            if not data or not data["comments"] or data["count"] <= 1 then
++            if not data or type(data.comments) ~= "table" or #data.comments <= 1
++                or not save_danmaku_data(data.comments, query, "user_custom") then
+                 msg.info("备用服务器无数据或返回格式不正确")
+                 show_message("备用服务器无数据或返回格式不正确", 3)
+@@ -82,5 +75,4 @@
+             end
+
+-            save_danmaku_data(data["comments"], query, "user_custom")
+             load_danmaku(true)
+         end)
+@@ -136,4 +128,6 @@
+     local args = {
+         "curl",
++        "--write-out", "\nmpv-http:%{http_code}",
++        "--connect-timeout", "10", "--max-time", "45",
+         "--ssl-no-revoke",
+         "-L",
+@@ -184,4 +178,29 @@
+ end
+
++DANMAKU_LIMIT = "弹幕服务限流或配额已用完（429）"
++
++-- The proxy can return either HTTP 429 with no body or HTTP 200 with a JSON error.
++function parse_danmaku_response(raw)
++    local start, _, status = raw:find("\r?\nmpv%-http:(%d%d%d)%s*$")
++    if start then raw = raw:sub(1, start - 1) end
++    local data = utils.parse_json(raw)
++    if type(data) ~= "table" then data = nil end
++    if status == "429" or (data and tonumber(data.errorCode) == 429) then
++        return nil, DANMAKU_LIMIT
++    end
++    if status and tonumber(status) >= 400 then
++        return nil, "弹幕服务请求失败（HTTP " .. status .. "）"
++    end
++    return data, nil, raw
++end
++
++local function report_failure(message, from_menu)
++    msg.warn(message)
++    if ENABLED and (from_menu or not COMMENTS or #COMMENTS == 0) then
++        show_message(message .. "\\N可稍后重试，或在弹幕设置中选择「从源添加弹幕」", 6)
++        if not from_menu then mp.commandv("script-message", "auto_load_fallback") end
++    end
++end
++
+ local function normalize_danmaku_response(d)
+     if not d then return d end
+@@ -225,4 +244,5 @@
+ -- 尝试通过解析文件名匹配剧集
+ local function match_episode(animeTitle, bangumiId, episode_num, api_server)
++    local selection = DANMAKU.comment_request
+     local url = api_server .. "/api/v2/bangumi/" .. bangumiId
+     local args = make_danmaku_request_args("GET", url)
+@@ -233,4 +253,5 @@
+
+     call_cmd_async(args, function(error, json)
++        if DANMAKU.comment_request ~= selection then return end
+         if error then
+             show_message("HTTP 请求失败，打开控制台查看详情", 5)
+@@ -239,5 +260,6 @@
+         end
+
+-        local data = utils.parse_json(json)
++        local data, problem = parse_danmaku_response(json)
++        if problem then return report_failure(problem) end
+         if not data or not data.bangumi or not data.bangumi.episodes then
+             msg.info("无结果")
+@@ -248,7 +270,5 @@
+             local ep_num = tonumber(episode.episodeNumber)
+             if ep_num and ep_num == tonumber(episode_num) then
+-                DANMAKU.anime = animeTitle
+-                DANMAKU.episode = episode.episodeTitle
+-                set_episode_id(episode.episodeId, nil, api_server)
++                set_episode_id(episode.episodeId, false, api_server, animeTitle, episode.episodeTitle)
+                 break
+             end
+@@ -258,4 +278,5 @@
+
+ local function match_anime()
++    local selection = DANMAKU.comment_request
+     local anime_type = "tvseries"
+     local title, season_num, episode_num = parse_title()
+@@ -273,4 +294,5 @@
+     local encoded_query = url_encode(title)
+     local servers = get_api_server_list(options.api_server)
++    local problem
+
+     local matched = false
+@@ -284,10 +306,11 @@
+
+     local function per_response(server, err, out)
+-        if matched then return end
++        if matched or DANMAKU.comment_request ~= selection then return end
+         if err then
+             msg.debug(("search anime failed for %s: %s"):format(server, tostring(err)))
+             return
+         end
+-        local data = utils.parse_json(out)
++        local data, failure = parse_danmaku_response(out)
++        problem = problem or failure
+         if not data or not data.animes then
+             return
+@@ -339,5 +362,6 @@
+
+     local function final_cb()
+-        if not matched then
++        if not matched and DANMAKU.comment_request == selection then
++            if problem then return report_failure(problem) end
+             mp.commandv("script-message", "auto_load_fallback")
+             msg.info("没有找到合适的匹配结果")
+@@ -350,4 +374,5 @@
+ -- 执行哈希匹配获取弹幕
+ local function match_file(file_path, file_name, callback)
++    local selection = DANMAKU.comment_request
+     -- 计算文件哈希
+     local hash = nil
+@@ -396,19 +421,19 @@
+     end
+
++    local limited = 0
+     local function per_response(server, err, out)
+-        if matched then return end
++        if matched or DANMAKU.comment_request ~= selection then return end
+         if err then
+             msg.debug(("match failed for %s: %s"):format(server, tostring(err)))
+             return
+         end
+-        local data = utils.parse_json(out)
+-        if not data or not data.isMatched then
++        local data, problem = parse_danmaku_response(out)
++        if problem == DANMAKU_LIMIT then limited = limited + 1 end
++        local match = data and data.isMatched and type(data.matches) == "table" and data.matches[1]
++        if type(match) ~= "table" or not tonumber(match.episodeId) then
+             return
+         end
+         matched = true
+-        DANMAKU.anime = data.matches[1].animeTitle
+-        DANMAKU.episode = data.matches[1].episodeTitle
+-
+-        set_episode_id(data.matches[1].episodeId, nil, server)
++        set_episode_id(match.episodeId, false, server, match.animeTitle, match.episodeTitle)
+         if cancel_fn then pcall(cancel_fn) end
+         if callback then pcall(callback) end
+@@ -416,5 +441,6 @@
+
+     local function final_cb()
+-        if not matched then
++        if not matched and DANMAKU.comment_request == selection then
++            if limited > 0 and limited == #servers then return report_failure(DANMAKU_LIMIT) end
+             mp.commandv("script-message", "auto_load_fallback")
+             callback("没有找到hash匹配的剧集")
+@@ -433,9 +459,10 @@
+             return
+         end
+-        local data = utils.parse_json(json)
++        local data, problem, body = parse_danmaku_response(json)
++        if problem then return report_failure(problem, true) end
+         if data ~= nil then
+             data = normalize_danmaku_response(data)
+         else
+-            local danmaku = parse_xml_danmaku(json)
++            local danmaku = parse_xml_danmaku(body)
+             if #danmaku > 0 then
+                 data = {}
+@@ -449,31 +476,13 @@
+ -- 保存弹幕数据
+ function save_danmaku_data(comments, query, danmaku_source)
+-    local danmaku_list = save_danmaku_to_list(comments)
+-
+-    if DANMAKU.sources[query] ~= nil then
+-        DANMAKU.sources[query]["data"] = danmaku_list
+-    else
+-        DANMAKU.sources[query] = {from = danmaku_source, data = danmaku_list}
+-    end
++    return store_source(query, save_danmaku_to_list(comments), danmaku_source)
+ end
+
+ function save_danmaku_xml(url, xml_string)
+-    local danmaku_list = parse_xml_danmaku(xml_string)
+-
+-    if DANMAKU.sources[url] ~= nil then
+-        DANMAKU.sources[url]["data"] = danmaku_list
+-    else
+-        DANMAKU.sources[url] = {from = "user_custom", data = danmaku_list}
+-    end
++    return store_source(url, parse_xml_danmaku(xml_string))
+ end
+
+ function save_danmaku_json(url, json_string)
+-    local danmaku_list = parse_json_danmaku(json_string)
+-
+-    if DANMAKU.sources[url] ~= nil then
+-        DANMAKU.sources[url]["data"] = danmaku_list
+-    else
+-        DANMAKU.sources[url] = {from = "user_custom", data = danmaku_list}
+-    end
++    return store_source(url, parse_json_danmaku(json_string))
+ end
+
+@@ -483,15 +492,12 @@
+         os.remove(downloaded_file)
+     end
+-    if DANMAKU.sources[url] ~= nil then
+-        DANMAKU.sources[url]["data"] = danmaku_list
+-    else
+-        DANMAKU.sources[url] = {from = "user_custom", data = danmaku_list}
+-    end
++    return store_source(url, danmaku_list)
+ end
+
+ -- 处理获取到的数据
+-function handle_fetched_danmaku(data, url, from_menu)
+-    if data and data["comments"] then
+-        if data["count"] == 0 then
++local function handle_fetched_danmaku(data, url, request, server)
++    local from_menu = request.from_menu
++    if data and type(data.comments) == "table" then
++        if data.count == 0 or #data.comments == 0 then
+             if DANMAKU.sources[url] == nil then
+                 DANMAKU.sources[url] = {from = "api_server"}
+@@ -504,9 +510,24 @@
+             return
+         end
+-        save_danmaku_data(data["comments"], url, "api_server")
++        local comments = save_danmaku_to_list(data.comments)
++        if #comments == 0 then return report_failure("弹幕服务返回格式异常", from_menu) end
++        -- Commit the new match only after the request succeeds.
++        for key, source in pairs(DANMAKU.sources) do
++            if source.from == "api_server" then
++                if source.from_history then
++                    source.data = nil
++                else
++                    DANMAKU.sources[key] = nil
++                end
++            end
++        end
++        store_source(url, comments, "api_server")
++        DANMAKU.anime, DANMAKU.episode = request.anime, request.episode
++        DANMAKU.source, DANMAKU.api_server, DANMAKU.extra = "dandanplay", server, nil
++        write_history(request.id, server)
+         load_danmaku(from_menu)
+     else
+-        show_message("无数据", 3)
+-        msg.info("无数据")
++        show_message("弹幕服务返回格式异常，请检查弹幕源", 4)
++        msg.info("弹幕服务返回格式异常")
+         if not from_menu then
+             mp.commandv("script-message", "auto_load_fallback")
+@@ -517,17 +538,35 @@
+ -- 匹配弹幕库 comment, 仅匹配dandan本身弹幕库
+ -- 通过danmaku api（url）+id获取弹幕
+-function fetch_danmaku(episodeId, from_menu, api_server)
+-    local url = api_server .. "/api/v2/comment/" .. episodeId .. "?withRelated=true&chConvert=0"
++function fetch_danmaku(episodeId, from_menu, api_server, anime, episode)
++    local configured = get_api_server_list(options.api_server)
++    local servers = {}
++    if api_server and api_server ~= "" and itable_index_of(configured, api_server) then
++        table.insert(servers, api_server)
++    end
++    for _, server in ipairs(configured) do
++        if server ~= "" and not itable_index_of(servers, server) then
++            table.insert(servers, server)
++        end
++    end
++    local request = { id = episodeId, from_menu = from_menu, anime = anime, episode = episode }
++    DANMAKU.comment_request = request
+     show_message("弹幕加载中...", 30)
+-    msg.verbose("尝试获取弹幕：" .. url)
+-    local args = make_danmaku_request_args("GET", url)
+-
+-    if args == nil then
+-        return
++    local function try_server(index)
++        local server = servers[index]
++        if not server then return report_failure("请配置弹幕服务器 api_server", from_menu) end
++        local url = server .. "/api/v2/comment/" .. episodeId .. "?withRelated=true&chConvert=0"
++        call_cmd_async(make_danmaku_request_args("GET", url), function(err, raw)
++            if DANMAKU.comment_request ~= request then return end
++            if err then return report_failure("弹幕请求失败，请检查网络", from_menu) end
++            local data, problem = parse_danmaku_response(raw)
++            if problem == DANMAKU_LIMIT and servers[index + 1] then
++                msg.info(problem .. "，尝试下一个已配置的弹幕服务器")
++                return try_server(index + 1)
++            end
++            if problem then return report_failure(problem, from_menu) end
++            handle_fetched_danmaku(normalize_danmaku_response(data), url, request, server)
++        end)
+     end
+-
+-    fetch_danmaku_data(args, function(data)
+-        handle_fetched_danmaku(data, url, from_menu)
+-    end)
++    try_server(1)
+ end
+
+@@ -550,4 +589,6 @@
+ --通过输入源url获取弹幕库
+ function add_danmaku_source(query, from_menu)
++    local sn = bahamut_page_sn(query)
++    if sn then query = "https://ani.gamer.com.tw/animeVideo.php?sn=" .. sn end
+     if DANMAKU.sources[query] == nil then
+         DANMAKU.sources[query] = {from = "user_custom"}
+@@ -555,7 +596,5 @@
+
+     from_menu = from_menu or false
+-    if from_menu then
+-        add_source_to_history(query, DANMAKU.sources[query])
+-    end
++    if from_menu then DANMAKU.sources[query].remember = true end
+
+     if is_protocol(query) then
+@@ -577,9 +616,8 @@
+     end
+
+-    if DANMAKU.sources[query] ~= nil then
+-        DANMAKU.sources[query]["from"] = "user_local"
+-        DANMAKU.sources[query]["data"] = parse_danmaku_file(path)
+-    else
+-        DANMAKU.sources[query] = {from = "user_local", data = parse_danmaku_file(path)}
++    if DANMAKU.sources[query] then DANMAKU.sources[query].from = "user_local" end
++    if not store_source(query, parse_danmaku_file(path), "user_local") then
++        show_message("弹幕文件为空或格式异常，请检查文件", 4)
++        return
+     end
+
+@@ -594,4 +632,9 @@
+     msg.verbose("尝试获取弹幕：" .. query)
+
++    if bahamut_page_sn(query) then
++        load_danmaku_for_bahamut(query)
++        return
++    end
++
+     local servers = get_api_server_list(options.api_server)
+
+@@ -623,12 +666,11 @@
+             return
+         end
+-        local data = utils.parse_json(out)
+-        data = normalize_danmaku_response(data)
+-        if not data or not data["comments"] or data["count"] <= 1 then
++        local data = normalize_danmaku_response(parse_danmaku_response(out))
++        if not data or type(data.comments) ~= "table" or #data.comments <= 1 then
+             return
+         end
+-        matched = true
+         -- 保存并加载弹幕
+-        save_danmaku_data(data["comments"], query, "user_custom")
++        matched = save_danmaku_data(data.comments, query, "user_custom")
++        if not matched then return end
+         load_danmaku(from_menu)
+         -- 取消其他未完成请求
+@@ -652,13 +694,9 @@
+
+     for _, comment in ipairs(comments) do
+-        local p = comment["p"]
+-        local shift = comment["shift"]
+-        if p then
++        local p = type(comment) == "table" and comment.p
++        if type(p) == "string" and type(comment.m) == "string" then
+             local fields = split(p, ",")
+-            if shift ~= nil then
+-                fields[1] = tonumber(fields[1]) + tonumber(shift)
+-            end
+             local time = tonumber(fields[1])
+-            local type = tonumber(fields[2])
++            local mode = tonumber(fields[2])
+             local color = tonumber(fields[3]) or 0xFFFFFF
+             local size = 25
+@@ -667,11 +705,13 @@
+                             :gsub("\\", "")
+                             :gsub("\"", "")
+-            table.insert(danmaku_list, {
+-                time = time,
+-                type = type,
+-                size = size,
+-                color = color,
+-                text = m_value
+-            })
++            if time and mode and m_value ~= "" then
++                table.insert(danmaku_list, {
++                    time = time + (tonumber(comment.shift) or 0),
++                    type = mode,
++                    size = size,
++                    color = color,
++                    text = m_value
++                })
++            end
+         end
+     end
+@@ -711,5 +751,7 @@
+         end
+
++        local selection = DANMAKU.comment_request
+         call_cmd_async(arg, function(error)
++            if DANMAKU.comment_request ~= selection then return end
+             file_path = utils.join_path(DANMAKU_PATH, temp_file)
+
+--- a/apis/extra.lua
++++ b/apis/extra.lua
+@@ -29,8 +29,5 @@
+
+     ENABLED = true
+-    DANMAKU.anime = title .. " (" .. year .. ")"
+-    DANMAKU.episode = "第" .. episode .. "话"
+-    DANMAKU.source = site
+-    DANMAKU.extra = {
++    local extra = {
+         id = id,
+         site = site,
+@@ -41,5 +38,8 @@
+         episodenum = tonumber(episode),
+     }
+-    write_history()
++    DANMAKU.comment_request = {
++        url = play_url, site = site, extra = extra,
++        anime = title .. " (" .. year .. ")", episode = "第" .. episode .. "话",
++    }
+     add_danmaku_source(play_url, true)
+ end
+@@ -70,5 +70,5 @@
+
+     local data = utils.parse_json(res.stdout)
+-    if not res.status or res.status ~= 0 or not data.results or #data.results == 0 then
++    if res.status ~= 0 or not data or not data.results or #data.results == 0 then
+         local message = "获取 tmdb 中文数据失败"
+         if uosc_available then
+@@ -356,5 +356,5 @@
+
+ local function search_query(query, class, menu)
+-    local url = string.format("https://api.so.360kan.com/index?force_v=1&kw=%s", query)
++    local url = string.format("https://api.so.360kan.com/index?force_v=1&kw=%s", url_encode(query))
+     if class ~= nil then
+         url = url .. "&type=" .. class
+@@ -382,5 +382,5 @@
+     local result = utils.parse_json(res.stdout)
+     local items = {}
+-    if result and result.data.longData and result.data.longData.rows then
++    if result and result.data and result.data.longData and result.data.longData.rows then
+         for _, item in ipairs(result.data.longData.rows) do
+             if item.playlinks then
+@@ -484,4 +484,5 @@
+     end
+     if cat == "电影" then
++        ENABLED = true
+         if playlink:match("^.-%.html") then
+             playlink = playlink:match("^(.-%.html).*")
+@@ -489,8 +490,8 @@
+             playlink = playlink:gsub("%?bsource=360ogvys$","")
+         end
+-        DANMAKU.anime = title .. " (" .. year .. ")"
+-        DANMAKU.episode = "电影"
+-        DANMAKU.source = source_id
+-        write_history()
++        DANMAKU.comment_request = {
++            url = playlink, site = source_id,
++            anime = title .. " (" .. year .. ")", episode = "电影",
++        }
+         add_danmaku_source(playlink, true)
+     else
+--- a/main.lua
++++ b/main.lua
+@@ -111,6 +111,5 @@
+ function show_loaded(init)
+     if not COMMENTS then
+-        show_message("comments无数据", 3)
+-        msg.error("comments无数据")
++        show_message("尚未加载弹幕，请先开启弹幕或手动搜索", 3)
+         return
+     end
+@@ -598,5 +597,5 @@
+     end
+
+-    if path:find('bahamut.akamaized.net') then
++    if bahamut_page_sn(path) or path:find('bahamut.akamaized.net') then
+         load_danmaku_for_bahamut(path)
+         return
+@@ -631,5 +630,4 @@
+             if history_dir ~= nil then
+                 --2.如果存在，则获取number和id
+-                DANMAKU.anime = history_dir.animeTitle
+                 local episode_number = history_dir.episodeTitle and history_dir.episodeTitle:match("%d+")
+                 local history_number = history_dir.episodeNumber
+@@ -655,11 +653,10 @@
+                 if playing_number ~= nil then
+                     local x = playing_number - history_number --获取集数差值
+-                    DANMAKU.episode = episode_number and string.format("第%s话", episode_number + x) or history_dir.episodeTitle
+-                    DANMAKU.api_server = history_api_server or nil
++                    local episode = episode_number and string.format("第%s话", episode_number + x) or history_dir.episodeTitle
+                     show_message("自动加载上次匹配的弹幕", 3)
+                     msg.verbose("自动加载上次匹配的弹幕")
+                     if history_id then
+                         local tmp_id = tostring(x + history_id)
+-                        set_episode_id(tmp_id)
++                        set_episode_id(tmp_id, false, history_api_server, history_dir.animeTitle, episode)
+                     elseif history_extra then
+                         local episodenum = history_extra.episodenum + x
+@@ -810,4 +807,11 @@
+ mp.register_script_message("clear-source", clear_source)
+ mp.register_script_message("immediately_save_danmaku", save_danmaku)
++mp.register_script_message("save-danmaku-xml", function()
++    if not has_savable_danmaku() then
++        show_message("请先加载弹幕", 3)
++        return
++    end
++    save_danmaku(true) -- Keep existing sidecars, including manually edited XML.
++end)
+ mp.register_script_message("open_source_delay_menu", open_delay_menu)
+ mp.register_script_message("open_search_danmaku_menu", open_input_menu)
+--- a/modules/menu.lua
++++ b/modules/menu.lua
+@@ -121,5 +121,12 @@
+                 summary.icon = "info"
+             end
+-            if (ctx.failed_servers or 0) > 0 then
++            if ctx.limited then
++                if result_count == 0 then
++                    summary.title = DANMAKU_LIMIT .. "，可用「从源添加弹幕」"
++                else
++                    summary.title = summary.title .. "（部分弹幕源限流 429）"
++                end
++                summary.icon = "warning"
++            elseif (ctx.failed_servers or 0) > 0 then
+                 summary.title = summary.title .. string.format("（%d 个数据源请求失败）",ctx.failed_servers)
+                 summary.icon = "warning"
+@@ -152,5 +159,6 @@
+             return
+         end
+-        local data = utils.parse_json(out)
++        local data, problem = parse_danmaku_response(out)
++        if problem == DANMAKU_LIMIT then ctx.limited = true end
+         if not data or not data.animes then
+             ctx.failed_servers = (ctx.failed_servers or 0) + 1
+@@ -402,7 +410,7 @@
+         end
+
+-        local response = utils.parse_json(stdout)
++        local response, problem = parse_danmaku_response(stdout)
+         if not response or not response.bangumi or not response.bangumi.episodes then
+-            local message = "无结果"
++            local message = problem or "无结果"
+             if uosc_available then
+                 table.insert(items, {
+@@ -571,5 +579,5 @@
+
+     items[#items + 1] = {
+-        hint = "  追加|ds或|dy或|dm可搜索电视剧|电影|国漫",
++        hint = "电视剧/美剧：片名|ds    电影：片名|dy    动漫：片名|dm",
+         keep_open = true,
+         selectable = false,
+@@ -836,5 +844,5 @@
+     local menu_props = {
+         type = "menu_source",
+-        title = "在此输入源地址url",
++        title = "输入分集网址或本地 XML / JSON 弹幕路径",
+         search_style = "palette",
+         search_debounce = "submit",
+@@ -1634,4 +1642,5 @@
+     { title = "弹幕搜索", action = "open_search_danmaku_menu" },
+     { title = "从源添加弹幕", action = "open_add_source_menu" },
++    { title = "保存弹幕为 XML", action = "save-danmaku-xml" },
+     { title = "弹幕源延迟设置", action = "open_source_delay_menu" },
+     { title = "弹幕样式", action = "open_danmaku_style_menu" },
+@@ -1830,7 +1839,5 @@
+ mp.register_script_message("load-danmaku", function(animeTitle, episodeTitle, episodeId, api_server)
+     ENABLED = true
+-    DANMAKU.anime = animeTitle
+-    DANMAKU.episode = episodeTitle
+-    set_episode_id(episodeId, true, api_server)
++    set_episode_id(episodeId, true, api_server, animeTitle, episodeTitle)
+ end)
+
+@@ -1839,4 +1846,6 @@
+         mp.commandv("script-message-to", "uosc", "close-menu", "menu_source")
+     end
++    query = query:match('^%s*(.-)%s*$')
++    if query == '' then return end
+     ENABLED = true
+     add_danmaku_source(query, true)
+--- a/modules/utils.lua
++++ b/modules/utils.lua
+@@ -845,19 +845,7 @@
+ end
+
+--- 内部的异步运行计数
+-local async_running_count = 0
+-
+-function mark_async_start()
+-    async_running_count = async_running_count + 1
+-end
+-
+-function mark_async_end()
+-    if async_running_count > 0 then
+-        async_running_count = async_running_count - 1
+-    end
+-end
+-
++-- The previous file can still have pending subprocess callbacks on playlist changes.
+ function is_async_running()
+-    return async_running_count > 0
++    return (DANMAKU.pending or 0) > 0
+ end
+
+@@ -866,5 +854,6 @@
+ function call_cmd_async(args, callback)
+     -- 标记异步开始
+-    mark_async_start()
++    local playback = DANMAKU
++    playback.pending = (playback.pending or 0) + 1
+
+     local abort_signal = mp.command_native_async({
+@@ -876,5 +865,6 @@
+     }, function(success, result, error)
+         -- 标记异步结束
+-        mark_async_end()
++        playback.pending = playback.pending - 1
++        if playback ~= DANMAKU then return end
+
+         if not success or not result or result.status ~= 0 then
+@@ -954,4 +944,5 @@
+ -- opts: { concurrency=3, per_request_timeout=10 }
+ function parallel_requests(servers, build_args_fn, per_response_cb, final_cb, opts)
++    local playback = DANMAKU
+     if type(final_cb) == 'table' and opts == nil then
+         opts = final_cb
+@@ -972,5 +963,5 @@
+     local function worker()
+         while true do
+-            if aborted then return end
++            if aborted or playback ~= DANMAKU then return end
+
+             local i = idx
+@@ -1001,5 +992,5 @@
+                 end
+
+-                if aborted then return end
++                if aborted or playback ~= DANMAKU then return end
+
+                 if not ok then
+@@ -1025,5 +1016,5 @@
+     -- monitor（完成检测）
+     monitor = mp.add_periodic_timer(0.05, function()
+-        if aborted then
++        if aborted or playback ~= DANMAKU then
+             monitor:kill()
+             return
+--- a/sites/bahamut.lua
++++ b/sites/bahamut.lua
+@@ -2,5 +2,12 @@
+ local utils = require("mp.utils")
+
++function bahamut_page_sn(path)
++    local query = path:match('^https?://ani%.gamer%.com%.tw/animeVideo%.php%?([^#]+)')
++    if query then return ('&' .. query .. '&'):match('&sn=(%d+)&') end
++end
++
+ local function resolve_bahamut_sn(input_string)
++    local sn = bahamut_page_sn(input_string)
++    if sn then return sn end
+     local start_index = 0
+     local end_index = 0
+@@ -44,6 +51,5 @@
+     end
+     local url = "https://ani.gamer.com.tw/ajax/danmuGet.php"
+-    local temp_file = "bahamut-" .. PID .. ".json"
+-    local danmaku_json = utils.join_path(DANMAKU_PATH, temp_file)
++    local page = "https://ani.gamer.com.tw/animeVideo.php?sn=" .. sn
+     local arg = {
+         "curl",
+@@ -53,5 +59,5 @@
+         "sn=" .. sn,
+         "-L",
+-        "-s",
++        "-fsS", "--compressed", "--connect-timeout", "8", "--max-time", "25",
+         "--user-agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/85.0.4183.83 Safari/537.36",
+@@ -64,6 +70,5 @@
+         "--header",
+         "Authority: ani.gamer.com.tw",
+-        "--output",
+-        danmaku_json,
++        "--referer", page,
+         url,
+     }
+@@ -79,40 +84,56 @@
+     end
+
+-    call_cmd_async(arg, function(error)
++    local function receive(error, comments_json)
+         if error then
+-            show_message("HTTP 请求失败，打开控制台查看详情", 5)
+-            msg.error(error)
+-            callback(false)
+-            return
+-        end
+-        if not file_exists(danmaku_json) then
++            show_message("动画疯弹幕请求失败，请检查网络或代理", 5)
++            msg.warn("动画疯弹幕请求失败")
+             callback(false)
+             return
+         end
+-
+-        local comments_json = read_file(danmaku_json)
+-        os.remove(danmaku_json)
+         local comments = utils.parse_json(comments_json)
+-        if not comments then
++        local output_table = {}
++        for _, comment in ipairs(type(comments) == 'table' and comments or {}) do
++            local time = type(comment) == 'table' and tonumber(comment.time)
++            if time and time >= 0 and type(comment.text) == 'string' and comment.text ~= '' then
++                local color = type(comment.color) == 'string' and hex_to_int_color(comment.color) or 16777215
++                local mode = get_type_from_position(tonumber(comment.position) or 0)
++                table.insert(output_table, {
++                    c = string.format('%s,%s,%s,25,,,', time / 10, color, mode),
++                    m = comment.text
++                })
++            end
++        end
++        if #output_table == 0 then
++            show_message("动画疯未返回可用弹幕，请确认分集链接", 4)
+             callback(false)
+             return
+         end
+
+-        local output_table = {}
+-        for _, comment in ipairs(comments) do
+-            local color = hex_to_int_color(comment["color"])
+-            local mode = get_type_from_position(comment["position"])
+-            local time = tonumber(comment["time"]) / 10
+-            local c_param = string.format("%s,%s,%s,25,,,", time, color, mode)
+-            table.insert(output_table, {
+-                c = c_param,
+-                m = comment["text"]
+-            })
+-        end
+-
+         local final_json_str = utils.format_json(output_table)
+-        save_danmaku_json("https://ani.gamer.com.tw/animeVideo.php?sn=" .. sn, final_json_str)
++        save_danmaku_json(page, final_json_str)
+         load_danmaku(true)
+         callback(true)
+-    end)
++    end
++
++    -- Local files opened in Explorer do not go through the browser proxy launcher.
++    if PLATFORM == 'windows' and options.proxy == '' and not os.getenv('HTTPS_PROXY')
++            and not os.getenv('ALL_PROXY') and not os.getenv('NO_PROXY') then
++        local route = [[
++            $site = [uri]'https://ani.gamer.com.tw/'
++            $proxy = [Net.WebRequest]::GetSystemWebProxy().GetProxy($site)
++            if ($proxy -and $proxy -ne $site -and $proxy.Scheme -in 'http','https') {
++                $proxy.GetLeftPart([UriPartial]::Authority)
++            }
++        ]]
++        call_cmd_async({'powershell.exe', '-NoProfile', '-NonInteractive', '-Command', route}, function(err, output)
++            local proxy = not err and output:match('^%s*(https?://%S+)%s*$')
++            if proxy then
++                table.insert(arg, '-x')
++                table.insert(arg, proxy)
++            end
++            call_cmd_async(arg, receive)
++        end)
++    else
++        call_cmd_async(arg, receive)
++    end
+ end

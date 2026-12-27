@@ -23,6 +23,8 @@ mpv-pure-anime-bilibili/
 │   └── mpv.conf                 # Source-faithful rendering, ASS subs, adaptive sync & windowing
 ├── bilibili/                    # Module 2: Bilibili Web Integration (add-on)
 │   ├── bilibili.conf            # uosc UI & yt-dlp add-on config
+│   ├── uosc_danmaku.patch       # Danmaku plugin fixes applied by the installer
+│   ├── apply-danmaku-patch.ps1  # Applies the patch to the pinned upstream version
 │   ├── scripts/
 │   │   └── bilibili_playlist.lua  # Auto-loads multi-part / UGC collection / bangumi playlists
 │   ├── script-opts/
@@ -32,7 +34,7 @@ mpv-pure-anime-bilibili/
 ├── docs/
 │   ├── chrome-setup.md          # Chrome setup guide (English)
 │   └── chrome-setup.zh-CN.md    # Chrome setup guide (简体中文)
-├── install.ps1                  # Hardware-adaptive Windows installer (-Mode Full / Local / Bilibili)
+├── install.ps1                  # Windows installer (-Mode Full / Local / Bilibili / Danmaku)
 └── uninstall.ps1                # Removes mpv-handler:// registry entries
 ```
 
@@ -44,7 +46,7 @@ Designed for users watching downloaded anime (BDrip / WebRip MKV) and TV shows /
   - Linear-light `dscale=mitchell` for 4K → 1080p/2K downscaling (HDR-safe, zero brightness drift).
 - **Conservative Debanding**: `iterations=2 / threshold=32 / range=16 / grain=4` cleans 8-bit compression banding while preserving live-action film grain and clean anime artwork (press `h` anytime to toggle).
 - **Full ASS Subtitle Fidelity**: `sub-ass-override=no` + `blend-subtitles=yes` preserves fansub fonts, colors, animations, and screen signs at native screen resolution.
-- **On-Demand Local Danmaku (OFF by Default)**: `-Mode Local` also installs `uosc` + `uosc_danmaku` (OFF by default; click the toggle button or press `j` / `Ctrl+d` if you ever want danmaku on local anime). Pass `-NoDanmaku` if you prefer pure native mpv UI without any danmaku plugin.
+- **Danmaku is off by default** for local videos. `-Mode Local` installs `uosc` and `uosc_danmaku`. Press `j` to load comments or `Ctrl+d` to search for anime, TV shows and movies. Pass `-NoDanmaku` to skip both plugins and use mpv's native UI.
 - **Smart Exit-Fullscreen Window**: Exits fullscreen into a centered `65% × 65%` window instead of filling the whole monitor.
 
 ### Module 2: Bilibili Integration (`bilibili/`)
@@ -58,7 +60,7 @@ Adds full Bilibili streaming ergonomics on top of mpv (can be installed together
 
 > **Note for International / English Users**:
 > - `install.ps1` automatically detects your Windows language (`-Lang Auto`, or override with `-Lang en` / `-Lang zh`): on non-Chinese Windows it sets **English subtitles first (`slang=eng,en,...`)**, **English `uosc` player UI**, **English playlist OSD notices**, and a universal `sans-serif` danmaku font.
-> - **About Danmaku language**: Bullet comments loaded by `uosc_danmaku` come from Bilibili, Dandanplay, and Bahamut (primarily **Chinese**, plus some Japanese Niconico comments on anime — there is no global English danmaku database, and `uosc_danmaku`'s internal menus are in Chinese). Danmaku is **OFF by default**, and if you do not need danmaku at all, simply run `.\install.ps1 -Mode Local -NoDanmaku`.
+> - The `uosc_danmaku` menus and most comments are in **Chinese**, including comments on US shows. Some anime also has Japanese comments.
 
 ---
 
@@ -118,13 +120,37 @@ Follow [docs/chrome-setup.md](docs/chrome-setup.md) (takes ~2 minutes):
 
 ---
 
+## Update an existing danmaku plugin
+
+`Full`, `Local` and `Bilibili` apply the project patch automatically when installing danmaku. If you already have `uosc` and `uosc_danmaku`, run these commands in the cloned repository to update just the danmaku plugin and keep your settings. Restart mpv afterwards.
+
+```powershell
+git pull --ff-only
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Danmaku
+```
+
+If you have multiple mpv installations, append `-MpvDir "C:\mpv"` to select one. The installer backs up the previous plugin to `uosc_danmaku.bak.<timestamp>` in the configuration directory. Run the commands above again to restore the project patch after using the plugin's own updater.
+
+## Find, add and save danmaku
+
+When playing a local video, press `j` to load comments. The plugin first looks for an XML file with the same base name in the video folder, such as `Episode 19.xml` next to `Episode 19.mp4`. Otherwise it tries a saved association or an online match.
+
+- **Search for anime** with `Ctrl+d`. Enter the title, press Enter, then select the series and episode.
+- **Search for TV shows**, including US shows, by appending `|ds` to the Chinese title. For *The Flash*, press `Ctrl+d`, enter `闪电侠第3季|ds` and press Enter. Choose `闪电侠 第三季` (2016) from Tencent Video (`腾讯`), then select `第19集` for episode 19. Use the ASCII pipe `|`. The suffixes `|dy` and `|dm` search for movies and animation respectively. Available sources vary by title and region.
+- **Add an episode URL** via the grid icon → 弹幕设置 (Danmaku settings) → 从源添加弹幕 (Add from source). Paste a link from Bilibili, Tencent Video, iQIYI, Youku, Mango TV or Bahamut Anime Crazy, then press Enter. A Bahamut episode URL looks like `https://ani.gamer.com.tw/animeVideo.php?sn=53023`. You can also enter the absolute path to a local XML or compatible danmaku JSON file.
+- **Save for offline use** via 弹幕设置 → 保存弹幕为 XML (Save as XML) after comments load. By default, mpv saves the XML next to your local video and keeps any existing file of the same name. Press `j` to load it next time.
+
+**Error 429** indicates a rate limit or an exhausted API quota. Try again later or use 从源添加弹幕 to add a source directly. A successful request with zero comments displays `该集弹幕内容为空` (this episode has no comments).
+
+The default setup uses `danmaku-api.152468.xyz` to reach Dandanplay. If you have several compatible endpoints that share the same Dandanplay episode IDs, list their URLs in `api_server` in `script-opts/uosc_danmaku.conf`, separated by commas. On a 429 while loading comments for a matched episode, the plugin tries the remaining endpoints in order. `fallback_server` handles video link parsing. Bahamut episode links use the site's API directly, following the plugin proxy or proxy environment variables first, then Windows proxy settings by default.
+
 ## Useful Shortcuts
 
 | Shortcut / Control | Action |
 | :--- | :--- |
-| `j` or bottom toggle button | Toggle danmaku ON/OFF (OFF by default; auto-fetches on first enable) |
-| `Ctrl+d` or search icon | Search / switch danmaku source manually |
-| Grid icon on bottom bar | Open full danmaku style & filter menu |
+| `j` or bottom toggle button | Load or toggle danmaku (off by default) |
+| `Ctrl+d` or search icon | Search by title and select an episode |
+| Grid icon on bottom bar | Add sources, save XML or adjust appearance and timing |
 | `<` / `>` or Prev / Next buttons | Previous / Next episode in Bilibili playlist |
 | Playlist icon (bottom-right) | Browse & jump to any episode in the Bilibili collection |
 | `f` / `Esc` / Double-click | Toggle fullscreen (exits into centered 65% window) |
@@ -159,5 +185,5 @@ This repository contains configuration files, `bilibili_playlist.lua`, and insta
 - [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - [akiirui/mpv-handler](https://github.com/akiirui/mpv-handler) & [Play with MPV](https://greasyfork.org/scripts/416271-play-with-mpv)
 - [tomasklaen/uosc](https://github.com/tomasklaen/uosc)
-- [Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)
+- [Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku) (upstream code in the patch © 2024 吴南李, [MIT license](LICENSE))
 - [igv](https://gist.github.com/igv) (`KrigBilateral` / `FSRCNNX`)

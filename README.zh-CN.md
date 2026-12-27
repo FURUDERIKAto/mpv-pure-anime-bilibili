@@ -23,6 +23,8 @@ mpv-pure-anime-bilibili/
 │   └── mpv.conf                 # 保真渲染、ASS 字幕原样排版、刷新率同步、退出全屏缩小
 ├── bilibili/                    # 【第二大类】B站网页推送、选集与按需弹幕套件
 │   ├── bilibili.conf            # uosc 界面与 yt-dlp 附加配置
+│   ├── uosc_danmaku.patch       # 安装时应用的弹幕插件补丁
+│   ├── apply-danmaku-patch.ps1  # 为指定版本的插件应用补丁
 │   ├── scripts/
 │   │   └── bilibili_playlist.lua  # 自动展开分 P / UP 主合集 / 番剧选集到播放列表
 │   ├── script-opts/
@@ -32,7 +34,7 @@ mpv-pure-anime-bilibili/
 ├── docs/
 │   ├── chrome-setup.md          # Chrome 配置指南（English）
 │   └── chrome-setup.zh-CN.md    # Chrome 配置指南（简体中文）
-├── install.ps1                  # 硬件自适应一键安装脚本（支持 Full / Local / Bilibili 模式）
+├── install.ps1                  # 硬件自适应安装脚本（Full / Local / Bilibili / Danmaku）
 └── uninstall.ps1                # 卸载 mpv-handler:// 协议注册项
 ```
 
@@ -44,7 +46,7 @@ mpv-pure-anime-bilibili/
   - 4K 缩图使用线性光 `dscale=mitchell`，1080p/2K 屏看 4K HDR 美剧不偏色、不掉亮度。
 - **克制去色带**：`iterations=2 / threshold=32 / range=16 / grain=4`，消除 8-bit 压制色带同时几乎不引入额外噪点，保留美剧胶片颗粒与日漫干净色块（播放时按 `h` 随时开关对比）。
 - **完整 ASS 特效字幕**：`sub-ass-override=no` + `blend-subtitles=yes`，原汁原味呈现字幕组字体、配色、OP/ED 特效与屏幕注释。
-- **本地番剧按需弹幕（默认关闭）**：`-Mode Local` 同样内置 `uosc` 与 `uosc_danmaku`（默认关闭，本地看番想看弹幕时点开关或按 `j` / `Ctrl+d` 按需搜索加载）；如不需要弹幕插件，安装时加上 `-NoDanmaku` 即可保留原生极简界面。
+- **本地视频弹幕默认关闭**。`-Mode Local` 会安装 `uosc` 和 `uosc_danmaku`。按 `j` 加载弹幕，按 `Ctrl+d` 搜索番剧、电视剧或电影。安装时加上 `-NoDanmaku` 可跳过这两个插件，使用 mpv 原生界面。
 - **退出全屏自动缩小居中**：全屏退出后自动缩小为屏幕的 `65% × 65%` 居中窗口，不再贴满整屏。
 
 ### 二、B 站套件模块（`bilibili/`）
@@ -112,13 +114,37 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Bilibili
 
 ---
 
+## 更新已有的弹幕插件
+
+`Full`、`Local` 和 `Bilibili` 模式安装弹幕插件时会自动应用项目补丁。已安装 `uosc` 和 `uosc_danmaku` 的用户可在仓库目录运行以下命令，仅更新弹幕插件并保留个人配置。完成后重启 mpv。
+
+```powershell
+git pull --ff-only
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Mode Danmaku
+```
+
+若电脑上有多份 mpv，可追加 `-MpvDir "C:\mpv"` 指定安装目录。安装器会在配置目录下备份旧插件，目录名为 `uosc_danmaku.bak.时间戳`。用插件自带的更新功能替换插件后，重新运行上述命令即可恢复项目补丁。
+
+## 搜索、添加和保存弹幕
+
+播放本地视频时，首次按 `j` 会优先读取同目录下的同名 XML，例如 `第19集.mp4` 搭配 `第19集.xml`。找不到同名文件时，插件会尝试上次关联的弹幕源或在线匹配。
+
+- **搜番剧**时按 `Ctrl+d`，输入番名，按回车后选择作品和集数。
+- **搜电视剧或美剧**时，在中文片名后加 `|ds`。例如按 `Ctrl+d` 输入 `闪电侠第3季|ds` 并回车，选择腾讯视频的《闪电侠 第三季》（2016），再选第 19 集。竖线 `|` 用半角。电影用 `片名|dy`，动漫用 `片名|dm`。可选平台取决于片名和地区。
+- **指定弹幕来源**时，点击底栏网格图标，进入「弹幕设置」→「从源添加弹幕」，粘贴 B 站、腾讯视频、爱奇艺、优酷、芒果 TV 或巴哈姆特动画疯的分集网址，再按回车。动画疯分集网址形如 `https://ani.gamer.com.tw/animeVideo.php?sn=53023`。也可输入本地 XML 或兼容弹幕 JSON 文件的绝对路径。
+- **想离线看弹幕**，可在加载成功后点击「弹幕设置」→「保存弹幕为 XML」。默认写入本地视频同目录，已有同名文件会保留。下次打开视频按 `j` 即可读取。
+
+**提示 429 时**，弹幕服务正在限流或配额已用完。可稍后重试，也可直接用「从源添加弹幕」。如果服务成功返回零条弹幕，播放器会提示「该集弹幕内容为空」。
+
+默认通过 `danmaku-api.152468.xyz` 访问弹弹play。若有多个使用相同弹弹play 集号的兼容接口，可在配置目录的 `script-opts/uosc_danmaku.conf` 中设置 `api_server`，用英文逗号分隔地址。加载已匹配剧集的弹幕时遇到 429，插件会依次尝试其余接口。`fallback_server` 用于视频链接解析。动画疯分集网址直接使用站点接口，优先遵循插件代理和环境变量，缺省时读取 Windows 系统代理。
+
 ## 常用快捷键
 
 | 按键 / 操作 | 功能 |
 | :--- | :--- |
-| `j` 或点击底部开关按钮 | 开关弹幕（默认关闭，首次开启自动抓取弹幕） |
-| `Ctrl+d` 或点击放大镜 | 手动搜索 / 切换弹幕源 |
-| 点击底部网格图标 | 打开弹幕样式、透明度、速度、延迟与屏蔽总菜单 |
+| `j` 或点击底部开关按钮 | 加载或开关弹幕（默认关闭） |
+| `Ctrl+d` 或点击放大镜 | 搜索片名并选择集数 |
+| 点击底部网格图标 | 打开弹幕设置，添加来源、保存 XML、调整样式和延迟 |
 | `<` / `>` 或底部上下集按钮 | 切换 B 站选集（分 P / 合集 / 番剧）的上一集 / 下一集 |
 | 点击右下角列表图标 | 打开中文选集目录直接点播 |
 | `f` / `Esc` / 双击画面 | 切换全屏 / 退出全屏（自动缩小为 65% 居中窗口） |
@@ -153,5 +179,5 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 - [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - [akiirui/mpv-handler](https://github.com/akiirui/mpv-handler) & [Play with MPV](https://greasyfork.org/scripts/416271-play-with-mpv)
 - [tomasklaen/uosc](https://github.com/tomasklaen/uosc)
-- [Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)
+- [Tony15246/uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)（补丁所含上游代码 © 2024 吴南李，适用 [MIT 许可](LICENSE)）
 - [igv](https://gist.github.com/igv)（`KrigBilateral` / `FSRCNNX`）
