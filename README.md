@@ -24,6 +24,7 @@ mpv-pure-anime-bilibili/
 ├── bilibili/                    # Module 2: Bilibili Web Integration (add-on)
 │   ├── bilibili.conf            # uosc UI & yt-dlp add-on config
 │   ├── uosc_danmaku.patch       # Danmaku plugin fixes applied by the installer
+│   ├── danmaku_sources.lua      # Source picker for the bottom control bar
 │   ├── apply-danmaku-patch.ps1  # Applies the patch to the pinned upstream version
 │   ├── scripts/
 │   │   └── bilibili_playlist.lua  # Auto-loads multi-part / UGC collection / bangumi playlists
@@ -122,7 +123,7 @@ Follow [docs/chrome-setup.md](docs/chrome-setup.md) (takes ~2 minutes):
 
 ## Update an existing danmaku plugin
 
-`Full`, `Local` and `Bilibili` apply the project patch automatically when installing danmaku. If you already have `uosc` and `uosc_danmaku`, run these commands in the cloned repository to update just the danmaku plugin and keep your settings. Restart mpv afterwards.
+`Full`, `Local` and `Bilibili` apply the project patch automatically when installing danmaku. If you already have `uosc` and `uosc_danmaku`, run these commands in the cloned repository to update the plugin and add the source picker to your existing controls. The installer backs up `script-opts/uosc.conf` alongside the file before editing it. Restart mpv afterwards.
 
 ```powershell
 git pull --ff-only
@@ -135,14 +136,17 @@ If you have multiple mpv installations, append `-MpvDir "C:\mpv"` to select one.
 
 When playing a local video, press `j` to load comments. The plugin first looks for an XML file with the same base name in the video folder, such as `Episode 19.xml` next to `Episode 19.mp4`. Otherwise it tries a saved association or an online match.
 
+- **Choose a source** with the double speech bubble between the danmaku toggle and the grid icon. Click a saved source or an XML / JSON file in the video folder to load it directly. For online sources, choose a service, click the suggested title or type a new one, then pick an episode. You can also paste an episode URL where supported.
+- **巴哈姆特动画疯 (Bahamut Anime Crazy)** automatically searches for the current title and shows only results tagged as gamer or bahamut by the configured server. Choose a title and press Enter to load the highlighted episode. You can also edit the title or paste a Bahamut episode URL in the search box.
+- **Switch or combine sources** by clicking a loaded source to show it alone, or choose 合并已加载的弹幕 to combine loaded sources. A checkmark indicates the current selection. It applies to this video and preserves saved blocks and delays.
 - **Search for anime** with `Ctrl+d`. Enter the title, press Enter, then select the series and episode.
 - **Search for TV shows**, including US shows, by appending `|ds` to the Chinese title. For *The Flash*, press `Ctrl+d`, enter `闪电侠第3季|ds` and press Enter. Choose `闪电侠 第三季` (2016) from Tencent Video (`腾讯`), then select `第19集` for episode 19. Use the ASCII pipe `|`. The suffixes `|dy` and `|dm` search for movies and animation respectively. Available sources vary by title and region.
 - **Add an episode URL** via the grid icon → 弹幕设置 (Danmaku settings) → 从源添加弹幕 (Add from source). Paste a link from Bilibili, Tencent Video, iQIYI, Youku, Mango TV or Bahamut Anime Crazy, then press Enter. A Bahamut episode URL looks like `https://ani.gamer.com.tw/animeVideo.php?sn=53023`. You can also enter the absolute path to a local XML or compatible danmaku JSON file.
 - **Save for offline use** via 弹幕设置 → 保存弹幕为 XML (Save as XML) after comments load. By default, mpv saves the XML next to your local video and keeps any existing file of the same name. Press `j` to load it next time.
 
-**Error 429** indicates a rate limit or an exhausted API quota. Try again later or use 从源添加弹幕 to add a source directly. A successful request with zero comments displays `该集弹幕内容为空` (this episode has no comments).
+**Error 429** indicates a rate limit or an exhausted API quota. Try again later or use 从源添加弹幕 to add a source directly. A successful request with zero comments displays `当前来源本集暂无弹幕` (this episode has no comments).
 
-The default setup uses `danmaku-api.152468.xyz` to reach Dandanplay. If you have several compatible endpoints that share the same Dandanplay episode IDs, list their URLs in `api_server` in `script-opts/uosc_danmaku.conf`, separated by commas. On a 429 while loading comments for a matched episode, the plugin tries the remaining endpoints in order. `fallback_server` handles video link parsing. Bahamut episode links use the site's API directly, following the plugin proxy or proxy environment variables first, then Windows proxy settings by default.
+The default Dandanplay-compatible server `danmaku-api.152468.xyz` can return third-party listings such as renren. If you have several compatible endpoints that share the same Dandanplay episode IDs, list their URLs in `api_server` in `script-opts/uosc_danmaku.conf`, separated by commas. On a 429, a missing episode (404), or an empty comment list, the plugin tries the remaining endpoints in order. `fallback_server` handles video link parsing. Bahamut episode links use the site's API directly, following the plugin proxy or proxy environment variables first, then Windows proxy settings by default.
 
 ## Useful Shortcuts
 
@@ -150,6 +154,7 @@ The default setup uses `danmaku-api.152468.xyz` to reach Dandanplay. If you have
 | :--- | :--- |
 | `j` or bottom toggle button | Load or toggle danmaku (off by default) |
 | `Ctrl+d` or search icon | Search by title and select an episode |
+| Double speech bubble on bottom bar | Choose an online service or local file, switch sources or combine comments |
 | Grid icon on bottom bar | Add sources, save XML or adjust appearance and timing |
 | `<` / `>` or Prev / Next buttons | Previous / Next episode in Bilibili playlist |
 | Playlist icon (bottom-right) | Browse & jump to any episode in the Bilibili collection |

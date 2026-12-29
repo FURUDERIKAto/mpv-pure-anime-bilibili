@@ -7,7 +7,7 @@
     Full     (default): Local Video Reference Config + On-Demand Danmaku + Bilibili Suite
     Local             : Local Video Reference Config + Shaders + On-Demand Danmaku (no yt-dlp / mpv-handler / registry)
     Bilibili          : Bilibili Suite + On-Demand Danmaku add-on (preserves your existing mpv rendering config)
-    Danmaku           : Update just uosc_danmaku in an existing installation
+    Danmaku           : Update uosc_danmaku and add the source picker to the existing uosc controls
 
 .PARAMETER MpvDir
     Path to mpv directory containing mpv.exe. Auto-detected if omitted.
@@ -176,6 +176,54 @@ function Set-ManagedBlock([string]$FilePath, [string]$StartMarker, [string]$EndM
     Set-Content -Path $FilePath -Value $updated -Encoding UTF8
 }
 
+function Add-DanmakuSourceButton([string]$Text) {
+    # Keep custom controls (including commas in <video,audio>) and their order intact.
+    $lines = [regex]::Matches($Text, '(?m)^\uFEFF?controls=([^\r\n]*)')
+    if (!$lines.Count) {
+        $uosc = Get-Content -LiteralPath (Join-Path $configDir 'scripts\uosc\main.lua') -Raw -Encoding UTF8
+        if ($uosc -notmatch '(?m)^\s*controls\s*=\s*[''"]([^''"]+)[''"]') {
+            Write-Warn 'Add button:danmaku_sources to controls in uosc.conf. / 请在 uosc.conf 的 controls 中加入 button:danmaku_sources。'
+            return $Text
+        }
+        $eol = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $Text += $eol + 'controls=' + $Matches[1] + $eol
+        $lines = [regex]::Matches($Text, '(?m)^controls=([^\r\n]*)')
+    }
+    $controls = $lines[$lines.Count - 1].Groups[1]
+    $value = $controls.Value
+    if ($value -in @('', 'never') -or $value -match '(^|,|>)button:danmaku_sources(,|$)') { return $Text }
+    $anchor = [regex]::Match($value, '(^|,)button:danmaku_menu(,|$)')
+    if ($anchor.Success) {
+        return $Text.Insert($controls.Index + $anchor.Index + $anchor.Groups[1].Length, 'button:danmaku_sources,')
+    }
+    $anchor = [regex]::Match($value, '(^|,)cycle:[^,]*show_danmaku@uosc_danmaku[^,]*')
+    if (!$anchor.Success) { $anchor = [regex]::Match($value, '(^|,)(button:danmaku|<stream>stream-quality)(?=,|$)') }
+    if ($anchor.Success) {
+        return $Text.Insert($controls.Index + $anchor.Index + $anchor.Length, ',button:danmaku_sources')
+    }
+    return $Text.Insert($controls.Index, 'button:danmaku_sources,')
+}
+
+function Update-DanmakuControls([string]$Stage) {
+    $path = Join-Path $configDir 'script-opts\uosc.conf'
+    $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    $exists = Test-Path -LiteralPath $path
+    $original = if ($exists) { $utf8.GetString([IO.File]::ReadAllBytes($path)) } else { '' }
+    $updated = Add-DanmakuSourceButton $original
+    if ($updated -ceq $original) { return }
+    $newFile = Join-Path $Stage 'uosc.conf'
+    [IO.File]::WriteAllText($newFile, $updated, $utf8)
+    if ($exists) {
+        $previous = $path + '.bak.' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+        [IO.File]::Replace($newFile, $path, $previous)
+        Write-Ok "Previous controls / 旧控制栏配置备份: $previous"
+    }
+    else {
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+        [IO.File]::Move($newFile, $path)
+    }
+}
+
 function Install-DanmakuPlugin {
     # Keep the plugin and its patch in sync. Stage everything outside mpv's script discovery path.
     $revision = 'b1d98d3de600c9e1ecbad5c50d9b4aaa82afa203'
@@ -197,8 +245,12 @@ function Install-DanmakuPlugin {
         }
         try {
             [IO.Directory]::Move($plugin, $target)
+            if ($Mode -eq 'Danmaku') { Update-DanmakuControls $stage }
         }
         catch {
+            if (!(Test-Path -LiteralPath $plugin) -and (Test-Path -LiteralPath $target)) {
+                [IO.Directory]::Move($target, $plugin)
+            }
             if ($backup) { [IO.Directory]::Move($backup, $target) }
             throw
         }
@@ -267,7 +319,7 @@ if ($Mode -eq 'Danmaku') {
             throw "Missing $script. Use Local, Bilibili or Full for a first install. / 首次安装请选择 Local、Bilibili 或 Full。"
         }
     }
-    Write-Ok 'Update uosc_danmaku only / 仅更新弹幕插件，保留个人配置'
+    Write-Ok 'Update uosc_danmaku and add the source picker / 更新弹幕插件并添加弹幕源选择按钮'
 }
 if ($InstallBilibili) {
     Write-Ok "Handler Dir: $mhDir"
@@ -397,6 +449,7 @@ deband-iterations=1
         $uoscConfText = $uoscConfText -replace '(<stream>stream-quality),', "`$1,button:danmaku,cycle:toggle_on:show_danmaku@uosc_danmaku:on=toggle_on/off=toggle_off?$danmakuTooltip,button:danmaku_menu,"
         $uoscConfText = $uoscConfText -replace ',fullscreen(\r?\n)', ",toggle:push_pin:ontop?$ontopTooltip,fullscreen`$1"
         $uoscConfText = $uoscConfText -replace '(?m)^languages=.*$', $uoscLangLine
+        $uoscConfText = Add-DanmakuSourceButton $uoscConfText
         Set-Content -Path (Join-Path $scriptOptsDir "uosc.conf") -Value $uoscConfText -Encoding UTF8
 
         $danmakuConfText = Get-Content (Join-Path $RepoRoot "bilibili\script-opts\uosc_danmaku.conf") -Raw -Encoding UTF8

@@ -5,7 +5,7 @@ param([Parameter(Mandatory)][string]$PluginDir)
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
 $patch = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'uosc_danmaku.patch'), $utf8)
-$expected = @('apis/dandanplay.lua', 'apis/extra.lua', 'main.lua', 'modules/menu.lua', 'modules/utils.lua', 'sites/bahamut.lua')
+$expected = @('apis/dandanplay.lua', 'apis/extra.lua', 'main.lua', 'modules/menu.lua', 'modules/parse.lua', 'modules/utils.lua', 'sites/bahamut.lua')
 $i = 0
 while ($i -lt $patch.Length) {
     if ($patch[$i] -cnotmatch '^--- a/((?:(?:apis|modules|sites)/)?[a-z_]+\.lua)$') {
@@ -50,3 +50,4 @@ while ($i -lt $patch.Length) {
     [IO.File]::WriteAllLines($path, $output, $utf8)
 }
 if ($expected.Count) { throw "Incomplete danmaku patch. Missing: $($expected -join ', ')" }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'danmaku_sources.lua') -Destination (Join-Path $PluginDir 'modules/danmaku_sources.lua')
